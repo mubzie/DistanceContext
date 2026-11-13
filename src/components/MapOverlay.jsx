@@ -6,12 +6,21 @@ import {
     distancePrecision,
 } from "../utils/format";
 
+// The traveler counts up from zero. formatTime floors at one minute, which
+// would show "1 minute" before anything has moved.
+function formatCountedTime(minutes) {
+    const rounded = Math.max(0, Math.round(minutes));
+    if (rounded < 1) return "0 minutes";
+    return formatTime(rounded);
+}
+
 export function MapOverlay({
     route,
     distanceKm,
     estimatedMinutes,
     travelMode,
     distanceUnit,
+    minutesOverride = null,
 }) {
     if (!route || !distanceKm) return null;
 
@@ -21,7 +30,10 @@ export function MapOverlay({
         distancePrecision(distanceKm),
     );
     const unit = distanceUnit;
-    const displayTime = formatTime(estimatedMinutes);
+    const displayTime =
+        minutesOverride == null
+            ? formatTime(estimatedMinutes)
+            : formatCountedTime(minutesOverride);
 
     return (
         <div className="absolute bottom-3 left-3 md:bottom-6 md:left-6 z-10 pointer-events-none">

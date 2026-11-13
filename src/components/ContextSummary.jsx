@@ -1,9 +1,5 @@
-import { Clock3, Gauge, MoveRight } from "lucide-react";
-import {
-    formatDistance,
-    formatNumber,
-    formatTimeShort,
-} from "../utils/format";
+import { Clock3, Gauge } from "lucide-react";
+import { formatDistance, formatTimeShort } from "../utils/format";
 import { Card, CardContent } from "./ui/card";
 import { Badge } from "./ui/badge";
 
@@ -29,7 +25,6 @@ export function ContextMetrics({
     routeDistanceKm,
     displayDistanceKm,
     baseDistanceKm,
-    multiplier,
     estimatedMinutes,
     travelMode,
     route,
@@ -45,18 +40,12 @@ export function ContextMetrics({
     return (
         <Card>
             <CardContent className="p-4 sm:p-6">
-                <div className="grid gap-4 sm:grid-cols-3">
+                <div className="grid gap-4 sm:grid-cols-2">
                     <MetricCard
                         icon={<Gauge className="h-4 w-4" />}
                         label="Base route"
                     >
                         {formatDistance(baseDistanceKm, distanceUnit)}
-                    </MetricCard>
-                    <MetricCard
-                        icon={<MoveRight className="h-4 w-4" />}
-                        label="Multiplier"
-                    >
-                        {formatNumber(multiplier, 1)}x
                     </MetricCard>
                     <MetricCard
                         icon={<Clock3 className="h-4 w-4" />}

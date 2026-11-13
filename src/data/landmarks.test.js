@@ -20,7 +20,7 @@ describe("landmark data", () => {
 
   it("records the source way for every figure", () => {
     for (const landmark of LANDMARKS_WITH_SPAN) {
-      expect(landmark.osm).toMatch(/^way\/\d+$/);
+      expect(landmark.osm).toMatch(/^way\/\d+(\+way\/\d+)*$/);
       expect(landmark.region).toBe("Lagos");
       expect(landmark.id).toMatch(/^lm_/);
       expect(landmark.name).toBeTruthy();
@@ -61,11 +61,19 @@ describe("landmarkFrames", () => {
     );
   });
 
-  it("describes crossings as multiples", () => {
-    const frames = landmarkFrames(18, { limit: 1 });
-    expect(framePhrase(frames[0])).toBe(
-      "like doing the Third Mainland Bridge twice",
-    );
+  it("describes a landmark as a multiple when that is the closest frame", () => {
+    const road = LANDMARKS_WITH_SPAN.find((l) => l.id === "lm_ikorodu_road");
+    const frames = landmarkFrames(road.spanKm * 2, { limit: 1 });
+    expect(frames[0].anchor.id).toBe("lm_ikorodu_road");
+    expect(framePhrase(frames[0])).toBe("like doing the Ikorodu Road twice");
+  });
+
+  it("measures Ikorodu Road across the corridor, not one OSM fragment", () => {
+    const road = LANDMARKS_WITH_SPAN.find((l) => l.id === "lm_ikorodu_road");
+    expect(road.spanKm).toBeGreaterThan(15);
+    expect(road.spanKm).toBeLessThan(22);
+    const frames = landmarkFrames(12, { limit: 3 });
+    expect(frames.map((frame) => frame.anchor.id)).toContain("lm_ikorodu_road");
   });
 
   it("uses the landmark as the subject, not a possession", () => {

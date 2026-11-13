@@ -66,7 +66,6 @@ export function DistanceInput({
     summary,
     displayDistanceKm,
     baseDistanceKm,
-    multiplier,
     estimatedMinutes,
     mapRoute,
     actualRouteKm,
@@ -78,6 +77,8 @@ export function DistanceInput({
     retryPlaces,
     routeSuggestions,
     anchorFrames,
+    focusedFrameId,
+    onFocusFrame,
     hasStartedContext,
     setHasStartedContext,
 
@@ -489,6 +490,8 @@ export function DistanceInput({
                             <AnchorLadder
                                 frames={anchorFrames}
                                 distanceUnit={distanceUnit}
+                                focusedFrameId={focusedFrameId}
+                                onFocusFrame={onFocusFrame}
                             />
                         </div>
                     ) : (

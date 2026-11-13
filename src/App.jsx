@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { DistanceInput } from "./components/DistanceInput";
 import { AnchorPanel } from "./components/AnchorPanel";
 import { ContextMetrics } from "./components/ContextSummary";
@@ -11,6 +11,26 @@ const RouteMap = lazy(() =>
 
 export default function App() {
     const context = useDistanceContext();
+    // Focus is tied to the current trip. A new distance or pair makes the
+    // stored id stale in the same render, so the camera can return without
+    // waiting for an effect.
+    const routeIdentity = context.mapRoute
+        ? `${context.mode}|${context.routeDistanceKm}|${context.mapRoute.start}|${context.mapRoute.end}`
+        : `${context.mode}|${context.routeDistanceKm}|`;
+    const [focus, setFocus] = useState({ id: null, identity: "" });
+    const focusedFrameId =
+        focus.identity === routeIdentity ? focus.id : null;
+    const focusedFrame =
+        context.anchorFrames.find((frame) => frame.anchor.id === focusedFrameId) ??
+        null;
+    const comparisonFrame = focusedFrame ?? context.primaryAnchorFrame ?? null;
+
+    const onFocusFrame = (frame) => {
+        setFocus({
+            id: frame?.anchor?.id ?? null,
+            identity: routeIdentity,
+        });
+    };
 
     useEffect(() => {
         document.title = "DistanceContext";
@@ -40,19 +60,25 @@ export default function App() {
                             estimatedMinutes={context.estimatedMinutes}
                             travelMode={context.travelMode}
                             distanceUnit={context.distanceUnit}
+                            focusedFrame={focusedFrame}
+                            comparisonFrame={comparisonFrame}
+                            nearbyPlaces={context.nearbyPlaces}
                         />
                     </Suspense>
                 </div>
 
                 <div className="left-panel flex flex-1 gap-6 flex-col px-4 py-8 md:px-6 md:py-14 overflow-y-auto">
                     <div className="mx-auto my-auto w-full max-w-[600px] flex flex-col gap-6">
-                        <DistanceInput {...context} />
+                        <DistanceInput
+                            {...context}
+                            focusedFrameId={focusedFrameId}
+                            onFocusFrame={onFocusFrame}
+                        />
                         <ContextMetrics
                             summary={context.summary}
                             routeDistanceKm={context.routeDistanceKm}
                             displayDistanceKm={context.displayDistanceKm}
                             baseDistanceKm={context.baseDistanceKm}
-                            multiplier={context.multiplier}
                             estimatedMinutes={context.estimatedMinutes}
                             travelMode={context.travelMode}
                             route={context.mapRoute}

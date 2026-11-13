@@ -348,6 +348,10 @@ export function useDistanceContext() {
     const abortRef = useRef(null);
 
     const baseDistanceKm = contextualRoute?.baseDistanceKm ?? 0;
+    // Closest-pair matching forces this near 1 wherever places are dense
+    // (every Lagos input from 1–100 km formats as 1.0x). It is only useful
+    // in the sentence below, when the nearest real pair is actually much
+    // shorter than the distance entered.
     const multiplier = baseDistanceKm ? routeDistanceKm / baseDistanceKm : 1;
     const speed = speedByMode[travelMode];
 
@@ -419,8 +423,6 @@ export function useDistanceContext() {
             },
         });
     }, [mapRoute, addAnchor]);
-
-    const displayedMultiplier = Math.max(1, Math.round(multiplier));
 
     const osrmProfile = travelMode === "walking" ? "foot" : "driving";
 
@@ -533,8 +535,6 @@ export function useDistanceContext() {
         routeDistanceKm,
         displayDistanceKm,
         baseDistanceKm,
-        multiplier,
-        displayedMultiplier,
         estimatedMinutes,
         summary,
         mapRoute,

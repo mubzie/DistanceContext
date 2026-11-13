@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
     Map,
     MapMarker,
@@ -14,10 +14,18 @@ import {
     CardHeader,
     CardContent,
 } from "./ui/card";
-import { Loader2, MapPin } from "lucide-react";
+import { Car, Footprints, Loader2, MapPin } from "lucide-react";
 import { MapOverlay } from "./MapOverlay";
+import { Button } from "./ui/button";
 import { geojsonLineMidpoint } from "../utils/distance";
 import { formatDistance } from "../utils/format";
+import {
+    placeNearestRadius,
+    pointAtDistance,
+    polylineLengthKm,
+    tileLandmark,
+    travelDurationMs,
+} from "../utils/mapPlay";
 
 // Sole source of the map's blue (routes, ring). MapLibre paint properties do
 // not resolve CSS variables, so it's duplicated as a Tailwind token
@@ -26,6 +34,29 @@ const MAP_ACCENT = "#3b82f6";
 
 // The dashed straight-line comparison drawn between the route's endpoints.
 const STRAIGHT_LINE_COLOR = "#94a3b8";
+
+// Landmark copies laid on the route. Distinct from the blue road and the
+// grey straight line; labels carry the name so colour is not the only cue.
+const LANDMARK_COLOR = "#d97706";
+
+function prefersReducedMotion() {
+    return (
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    );
+}
+
+function frameChord(frame) {
+    const start = frame?.anchor?.a;
+    const end = frame?.anchor?.b;
+    if (!start || !end) return [];
+    if (!Number.isFinite(start.lat) || !Number.isFinite(start.lng)) return [];
+    if (!Number.isFinite(end.lat) || !Number.isFinite(end.lng)) return [];
+    return [
+        [start.lng, start.lat],
+        [end.lng, end.lat],
+    ];
+}
 
 // Display-only fallback for the map before any GPS or manual location exists.
 // Deliberately neutral (world view) — never a Lagos default, so the map can't
@@ -126,8 +157,21 @@ export function RouteMap({
     estimatedMinutes,
     travelMode,
     distanceUnit,
+    focusedFrame = null,
+    comparisonFrame = null,
+    nearbyPlaces = [],
 }) {
     const [animProgress, setAnimProgress] = useState(1);
+    // route: the trip owns the camera. landmark / ring / travel take it.
+    // held: the user dragged during a trip, so nothing may pull the camera back.
+    const [camera, setCamera] = useState("route");
+    const [ringPick, setRingPick] = useState(null);
+    const [spinNonce, setSpinNonce] = useState(0);
+    const [travelProgress, setTravelProgress] = useState(null);
+    const [travelRunning, setTravelRunning] = useState(false);
+    const [travelFollow, setTravelFollow] = useState(false);
+    const followRef = useRef(false);
+    const travelRef = useRef(null);
     const animRef = useRef(null);
     const startTimeRef = useRef(null);
 
@@ -137,10 +181,7 @@ export function RouteMap({
             return;
         }
 
-        if (
-            typeof window !== "undefined" &&
-            window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-        ) {
+        if (prefersReducedMotion()) {
             setAnimProgress(1);
             return;
         }
@@ -245,6 +286,190 @@ export function RouteMap({
         ? circleGeoJSON(ringLocation.lat, ringLocation.lng, routeDistanceKm)
         : null;
 
+    const pairKey = route
+        ? `${mode}|${route.start}|${route.end}|${routeDistanceKm}`
+        : `${mode}|${routeDistanceKm}`;
+    const lineKey = hasRouteLine
+        ? `${actualRouteCoords.length}:${actualRouteCoords[0][0]}:${actualRouteCoords[actualRouteCoords.length - 1][0]}`
+        : "straight";
+    const focusedId = focusedFrame?.anchor?.id ?? null;
+
+    useEffect(() => {
+        setCamera("route");
+        setRingPick(null);
+        setTravelRunning(false);
+        setTravelProgress(null);
+        setTravelFollow(false);
+        followRef.current = false;
+    }, [pairKey]);
+
+    useEffect(() => {
+        setTravelRunning(false);
+        setTravelProgress(null);
+        setTravelFollow(false);
+        followRef.current = false;
+        setCamera((current) => (current === "travel" ? "route" : current));
+    }, [lineKey]);
+
+    useEffect(() => {
+        if (!focusedId || frameChord(focusedFrame).length < 2) {
+            setCamera((current) => (current === "landmark" ? "route" : current));
+            return;
+        }
+        setCamera("landmark");
+        setRingPick(null);
+        setTravelRunning(false);
+        setTravelProgress(null);
+        setTravelFollow(false);
+        followRef.current = false;
+        // The id is the only signal that the selection changed. Re-running on
+        // the frame object would pull the camera back after Back to route.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [focusedId]);
+
+    const routeLine = hasRouteLine ? actualRouteCoords : straightLineCoords;
+    const tiles = useMemo(
+        () => tileLandmark(comparisonFrame, routeLine),
+        [comparisonFrame, routeLine],
+    );
+    const tileData = useMemo(
+        () => ({
+            type: "FeatureCollection",
+            features: tiles.map((piece) => ({
+                type: "Feature",
+                properties: {},
+                geometry: {
+                    type: "LineString",
+                    coordinates: piece.coordinates,
+                },
+            })),
+        }),
+        [tiles],
+    );
+    const landmarkCoords = frameChord(focusedFrame);
+    const landmarkLabelPos =
+        landmarkCoords.length === 2
+            ? geojsonLineMidpoint(landmarkCoords)
+            : null;
+    const showTiles =
+        tiles.length > 0 &&
+        (camera === "route" || camera === "travel" || camera === "held");
+    const showLandmark = camera === "landmark" && landmarkCoords.length === 2;
+    const routeDimmed = camera === "landmark" || camera === "ring";
+    const routeLineOpacity = routeDimmed ? 0.2 : 0.9;
+    const routeHaloOpacity = routeDimmed ? 0.04 : 0.15;
+    const straightOpacity = routeDimmed ? 0.15 : 0.5;
+
+    const travelLength = polylineLengthKm(routeLine);
+    const travelerPoint =
+        travelProgress == null
+            ? null
+            : pointAtDistance(routeLine, travelProgress * travelLength);
+    const canTravel =
+        hasRouteLine && animProgress >= 1 && !isRouteLoading && travelLength > 0.2;
+    const canSpin =
+        mode === "distance" &&
+        routeDistanceKm > 0 &&
+        Boolean(ringLocation) &&
+        (nearbyPlaces?.length ?? 0) > 0;
+    const countingTime = travelRunning && travelProgress != null;
+
+    useEffect(() => {
+        if (!travelRunning) return undefined;
+        const duration = travelDurationMs(travelLength);
+        if (!duration) {
+            setTravelRunning(false);
+            return undefined;
+        }
+        let start = null;
+        const step = (timestamp) => {
+            if (!start) start = timestamp;
+            const t = Math.min((timestamp - start) / duration, 1);
+            setTravelProgress(t);
+            if (t < 1) {
+                travelRef.current = requestAnimationFrame(step);
+                return;
+            }
+            setTravelRunning(false);
+            setTravelFollow(false);
+            const stillFollowing = followRef.current;
+            followRef.current = false;
+            setCamera(stillFollowing ? "route" : "held");
+        };
+        travelRef.current = requestAnimationFrame(step);
+        return () => {
+            if (travelRef.current) cancelAnimationFrame(travelRef.current);
+        };
+    }, [travelRunning, travelLength]);
+
+    const releaseFollow = useCallback(() => {
+        followRef.current = false;
+        setTravelFollow(false);
+    }, []);
+
+    const stopTravel = useCallback(() => {
+        setTravelRunning(false);
+        setTravelProgress(null);
+        setTravelFollow(false);
+        followRef.current = false;
+        setCamera("route");
+    }, []);
+
+    const startTravel = useCallback(() => {
+        if (!canTravel) return;
+        setRingPick(null);
+        if (prefersReducedMotion()) {
+            setTravelProgress(1);
+            setTravelRunning(false);
+            setTravelFollow(false);
+            followRef.current = false;
+            setCamera("route");
+            return;
+        }
+        setTravelProgress(0);
+        setTravelRunning(true);
+        setTravelFollow(true);
+        followRef.current = true;
+        setCamera("travel");
+    }, [canTravel]);
+
+    const spinRing = useCallback(() => {
+        if (!canSpin) return;
+        const pick = placeNearestRadius(
+            nearbyPlaces,
+            ringLocation,
+            routeDistanceKm,
+        );
+        if (!pick) return;
+        setTravelRunning(false);
+        setTravelProgress(null);
+        setTravelFollow(false);
+        followRef.current = false;
+        setRingPick(pick);
+        setSpinNonce((nonce) => nonce + 1);
+        setCamera("ring");
+    }, [canSpin, nearbyPlaces, ringLocation, routeDistanceKm]);
+
+    const backToRoute = useCallback(() => {
+        stopTravel();
+        setRingPick(null);
+    }, [stopTravel]);
+    const ringMiss =
+        ringPick != null &&
+        ringPick.deltaKm > Math.max(0.5, routeDistanceKm * 0.15);
+    let mapStatus = "";
+    if (showLandmark) {
+        mapStatus = `Showing ${focusedFrame.anchor.label}`;
+    } else if (camera === "ring" && ringPick) {
+        mapStatus = `${ringPick.place.name} is ${formatDistance(ringPick.distanceKm, distanceUnit)} from you`;
+    } else if (travelRunning) {
+        mapStatus =
+            travelMode === "walking" ? "Walking the route" : "Driving the route";
+    } else if (travelProgress != null && travelProgress >= 1) {
+        mapStatus = "End of the route";
+    }
+    const showBack = camera !== "route" || ringPick != null;
+
     return (
         <Card className="rounded-none w-full h-full">
             <CardHeader className="hidden md:block">
@@ -266,26 +491,49 @@ export function RouteMap({
                     >
                         <RecenterOnLocation
                             location={ringLocation}
-                            route={route}
+                            route={route || camera !== "route"}
                         />
-                        {route && (
+                        {camera === "route" && route && (
                             <FitRouteBounds
                                 route={route}
                                 actualRouteCoords={actualRouteCoords}
                             />
                         )}
-                        {mode === "distance" && !route && (
-                            <FitDistanceRing
-                                location={ringLocation}
-                                radiusKm={routeDistanceKm}
+                        {camera === "landmark" && landmarkCoords.length === 2 && (
+                            <FitPositions positions={landmarkCoords} />
+                        )}
+                        {(camera === "ring" ||
+                            (camera === "route" &&
+                                mode === "distance" &&
+                                !route)) &&
+                            ringLocation &&
+                            routeDistanceKm > 0 && (
+                                <FitDistanceRing
+                                    key={
+                                        camera === "ring"
+                                            ? `spin-${spinNonce}`
+                                            : "idle"
+                                    }
+                                    location={ringLocation}
+                                    radiusKm={routeDistanceKm}
+                                    delay={camera === "ring" ? 0 : 350}
+                                />
+                            )}
+                        {camera === "travel" && travelFollow && travelerPoint && (
+                            <FollowTraveler
+                                lng={travelerPoint[0]}
+                                lat={travelerPoint[1]}
                             />
+                        )}
+                        {camera === "travel" && (
+                            <CancelFollowOnDrag onDrag={releaseFollow} />
                         )}
                         {route && (
                             <MapRoute
                                 coordinates={straightLineCoords}
                                 color={STRAIGHT_LINE_COLOR}
                                 width={2}
-                                opacity={0.5}
+                                opacity={straightOpacity}
                                 dashArray={[4, 6]}
                             />
                         )}
@@ -295,15 +543,108 @@ export function RouteMap({
                                     coordinates={animatedCoords}
                                     color={MAP_ACCENT}
                                     width={12}
-                                    opacity={0.15}
+                                    opacity={routeHaloOpacity}
                                     interactive={false}
                                 />
                                 <MapRoute
                                     coordinates={animatedCoords}
                                     color={MAP_ACCENT}
                                     width={4}
-                                    opacity={0.9}
+                                    opacity={routeLineOpacity}
                                 />
+                            </>
+                        )}
+                        {showTiles && (
+                            <MapGeoJSON
+                                data={tileData}
+                                fillPaint={false}
+                                interactive={false}
+                                linePaint={{
+                                    "line-color": LANDMARK_COLOR,
+                                    "line-width": 4,
+                                    "line-opacity": routeDimmed ? 0.25 : 0.85,
+                                    "line-dasharray": [2, 2],
+                                }}
+                            />
+                        )}
+                        {showLandmark && (
+                            <MapRoute
+                                coordinates={landmarkCoords}
+                                color={LANDMARK_COLOR}
+                                width={5}
+                                opacity={0.95}
+                                interactive={false}
+                            />
+                        )}
+                        {showLandmark && landmarkLabelPos && (
+                            <MapMarker
+                                longitude={landmarkLabelPos[0]}
+                                latitude={landmarkLabelPos[1]}
+                                offset={[0, -16]}
+                                className="pointer-events-none"
+                            >
+                                <LineLabel
+                                    color={LANDMARK_COLOR}
+                                    srLabel={focusedFrame.anchor.label}
+                                    distanceKm={focusedFrame.spanKm}
+                                    distanceUnit={distanceUnit}
+                                />
+                            </MapMarker>
+                        )}
+                        {travelerPoint && (
+                            <MapMarker
+                                longitude={travelerPoint[0]}
+                                latitude={travelerPoint[1]}
+                            >
+                                <MarkerContent
+                                    aria-hidden="true"
+                                    className="pointer-events-none cursor-default"
+                                >
+                                    <div className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-foreground text-background shadow-lg">
+                                        {travelMode === "walking" ? (
+                                            <Footprints className="h-4 w-4" />
+                                        ) : (
+                                            <Car className="h-4 w-4" />
+                                        )}
+                                    </div>
+                                </MarkerContent>
+                            </MapMarker>
+                        )}
+                        {camera === "ring" && ringPick && ringLocation && (
+                            <>
+                                <MapRoute
+                                    coordinates={[
+                                        [ringLocation.lng, ringLocation.lat],
+                                        [ringPick.place.lng, ringPick.place.lat],
+                                    ]}
+                                    color={MAP_ACCENT}
+                                    width={3}
+                                    opacity={0.9}
+                                    dashArray={[1, 1.5]}
+                                    interactive={false}
+                                />
+                                <MapMarker
+                                    longitude={ringPick.place.lng}
+                                    latitude={ringPick.place.lat}
+                                    className="pointer-events-none"
+                                >
+                                    <MarkerContent className="pointer-events-none cursor-default">
+                                        <span className="flex items-center gap-2 rounded-full bg-background/90 px-2.5 py-1 text-xs font-semibold text-foreground shadow-md">
+                                            <span
+                                                className="h-2 w-2 rounded-full bg-map-accent"
+                                                aria-hidden="true"
+                                            />
+                                            {ringPick.place.name}
+                                            <span className="tabular-nums text-muted-foreground">
+                                                {formatDistance(
+                                                    ringPick.distanceKm,
+                                                    distanceUnit,
+                                                )}
+                                                {ringMiss ? " · closest" : ""}
+                                            </span>
+                                        </span>
+                                    </MarkerContent>
+                                </MapMarker>
                             </>
                         )}
                         {straightLabelPos && !linesCoincide && (
@@ -408,10 +749,98 @@ export function RouteMap({
                             </div>
                         </div>
                     )}
+                    <div
+                        className={`absolute left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-col items-start gap-2 ${
+                            !ringLocation && !route ? "top-16" : "top-3"
+                        }`}
+                    >
+                        <p className="sr-only" role="status">
+                            {mapStatus}
+                        </p>
+                        {route && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="bg-background/90 shadow-md"
+                                disabled={!travelRunning && !canTravel}
+                                title={
+                                    travelRunning || canTravel
+                                        ? undefined
+                                        : isRouteLoading || animProgress < 1
+                                          ? "Route is still drawing"
+                                          : "No road to follow yet"
+                                }
+                                aria-label={
+                                    travelRunning
+                                        ? travelMode === "walking"
+                                            ? "Stop walking this route"
+                                            : "Stop driving this route"
+                                        : undefined
+                                }
+                                onClick={travelRunning ? stopTravel : startTravel}
+                            >
+                                {travelRunning ? (
+                                    "Stop"
+                                ) : travelMode === "walking" ? (
+                                    <>
+                                        <Footprints
+                                            className="h-3.5 w-3.5"
+                                            aria-hidden="true"
+                                        />
+                                        Walk this route
+                                    </>
+                                ) : (
+                                    <>
+                                        <Car
+                                            className="h-3.5 w-3.5"
+                                            aria-hidden="true"
+                                        />
+                                        Drive this route
+                                    </>
+                                )}
+                            </Button>
+                        )}
+                        {mode === "distance" && routeDistanceKm > 0 && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="bg-background/90 shadow-md"
+                                disabled={!canSpin}
+                                title={
+                                    !ringLocation
+                                        ? "Set your location first"
+                                        : nearbyPlaces?.length
+                                          ? undefined
+                                          : "No places to choose from yet"
+                                }
+                                onClick={spinRing}
+                            >
+                                Somewhere this far
+                            </Button>
+                        )}
+                        {showBack && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="bg-background/90 shadow-md"
+                                onClick={backToRoute}
+                            >
+                                Back to route
+                            </Button>
+                        )}
+                    </div>
                     <MapOverlay
                         route={route}
                         distanceKm={displayDistanceKm}
                         estimatedMinutes={estimatedMinutes}
+                        minutesOverride={
+                            countingTime
+                                ? estimatedMinutes * travelProgress
+                                : null
+                        }
                         travelMode={travelMode}
                         distanceUnit={distanceUnit}
                     />
@@ -453,21 +882,28 @@ function FitRouteBounds({ route, actualRouteCoords }) {
             }
             const lngPad = Math.max((maxLng - minLng) * 0.1, 0.005);
             const latPad = Math.max((maxLat - minLat) * 0.1, 0.005);
+            const reduceMotion = prefersReducedMotion();
             map.fitBounds(
                 [
                     [minLng - lngPad, minLat - latPad],
                     [maxLng + lngPad, maxLat + latPad],
                 ],
-                { padding: 40, maxZoom: 14, animate: true, duration: 1000 },
+                {
+                    padding: 40,
+                    maxZoom: 14,
+                    animate: !reduceMotion,
+                    duration: reduceMotion ? 0 : 1000,
+                },
             );
         } else {
             const sw = [route.startCoords[1], route.startCoords[0]];
             const ne = [route.endCoords[1], route.endCoords[0]];
+            const reduceMotion = prefersReducedMotion();
             map.fitBounds([sw, ne], {
                 padding: 40,
                 maxZoom: 14,
-                animate: true,
-                duration: 1000,
+                animate: !reduceMotion,
+                duration: reduceMotion ? 0 : 1000,
             });
         }
     }, [map, isLoaded, fitKey]);
@@ -480,7 +916,7 @@ function FitRouteBounds({ route, actualRouteCoords }) {
 // ring around the active location so the map still responds to input. Once a
 // route exists, FitRouteBounds owns the viewport. Debounced so fast typing
 // ("25" as "2" then "5") doesn't fire a fit per keystroke.
-function FitDistanceRing({ location, radiusKm }) {
+function FitDistanceRing({ location, radiusKm, delay = 350 }) {
     const { map, isLoaded } = useMap();
 
     useEffect(() => {
@@ -490,9 +926,7 @@ function FitDistanceRing({ location, radiusKm }) {
         if (!container || !container.clientHeight) return;
         map.resize();
 
-        const reduceMotion =
-            typeof window !== "undefined" &&
-            window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        const reduceMotion = prefersReducedMotion();
 
         const timer = setTimeout(() => {
             const lat = location.lat;
@@ -509,13 +943,13 @@ function FitDistanceRing({ location, radiusKm }) {
                     padding: 48,
                     maxZoom: 13,
                     animate: !reduceMotion,
-                    duration: 600,
+                    duration: reduceMotion ? 0 : 600,
                 },
             );
-        }, 350);
+        }, delay);
 
         return () => clearTimeout(timer);
-    }, [map, isLoaded, location?.lat, location?.lng, radiusKm]);
+    }, [map, isLoaded, location?.lat, location?.lng, radiusKm, delay]);
 
     return null;
 }
@@ -537,13 +971,82 @@ function RecenterOnLocation({ location, route }) {
         const center = location
             ? [location.lng, location.lat]
             : NEUTRAL_CENTER;
+        const reduceMotion = prefersReducedMotion();
         map.flyTo({
             center,
             zoom: location ? REGION_ZOOM : NEUTRAL_ZOOM,
-            duration: 800,
+            duration: reduceMotion ? 0 : 800,
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [map, isLoaded, locationKey, routeActive]);
+
+    return null;
+}
+
+function FitPositions({ positions }) {
+    const { map, isLoaded } = useMap();
+    const key = positions
+        .map((point) => `${point[0].toFixed(5)},${point[1].toFixed(5)}`)
+        .join("|");
+
+    useEffect(() => {
+        if (!map || !isLoaded || positions.length === 0) return;
+        const container = map.getContainer();
+        if (!container || !container.clientHeight) return;
+        map.resize();
+
+        let minLng = Infinity;
+        let maxLng = -Infinity;
+        let minLat = Infinity;
+        let maxLat = -Infinity;
+        for (const [lng, lat] of positions) {
+            if (lng < minLng) minLng = lng;
+            if (lng > maxLng) maxLng = lng;
+            if (lat < minLat) minLat = lat;
+            if (lat > maxLat) maxLat = lat;
+        }
+        const reduceMotion = prefersReducedMotion();
+        map.fitBounds(
+            [
+                [minLng, minLat],
+                [maxLng, maxLat],
+            ],
+            {
+                padding: 64,
+                maxZoom: 14,
+                animate: !reduceMotion,
+                duration: reduceMotion ? 0 : 800,
+            },
+        );
+        // positions is captured with key; the string is the change signal.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [map, isLoaded, key]);
+
+    return null;
+}
+
+function FollowTraveler({ lng, lat }) {
+    const { map, isLoaded } = useMap();
+
+    useEffect(() => {
+        if (!map || !isLoaded || !Number.isFinite(lng) || !Number.isFinite(lat)) {
+            return;
+        }
+        map.jumpTo({ center: [lng, lat] });
+    }, [map, isLoaded, lng, lat]);
+
+    return null;
+}
+
+function CancelFollowOnDrag({ onDrag }) {
+    const { map, isLoaded } = useMap();
+
+    useEffect(() => {
+        if (!map || !isLoaded) return undefined;
+        const stop = () => onDrag();
+        map.on("dragstart", stop);
+        return () => map.off("dragstart", stop);
+    }, [map, isLoaded, onDrag]);
 
     return null;
 }
