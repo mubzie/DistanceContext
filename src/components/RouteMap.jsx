@@ -528,6 +528,7 @@ export function RouteMap({
                         {camera === "travel" && (
                             <CancelFollowOnDrag onDrag={releaseFollow} />
                         )}
+                        {/* Straight-line comparison between endpoints mounts before the comparison layer. */}
                         {route && (
                             <MapRoute
                                 coordinates={straightLineCoords}
@@ -537,23 +538,23 @@ export function RouteMap({
                                 dashArray={[4, 6]}
                             />
                         )}
-                        {actualRouteCoords && actualRouteCoords.length > 1 && (
-                            <>
-                                <MapRoute
-                                    coordinates={animatedCoords}
-                                    color={MAP_ACCENT}
-                                    width={12}
-                                    opacity={routeHaloOpacity}
-                                    interactive={false}
-                                />
-                                <MapRoute
-                                    coordinates={animatedCoords}
-                                    color={MAP_ACCENT}
-                                    width={4}
-                                    opacity={routeLineOpacity}
-                                />
-                            </>
-                        )}
+                        {/* These two layers must stay mounted and stay before the comparison
+                            layer below. MapLibre appends layers in mount order; remounting the
+                            route later puts the solid blue line over the amber tiles and hides
+                            them. Empty coordinates are fine — the source just stays empty. */}
+                        <MapRoute
+                            coordinates={animatedCoords}
+                            color={MAP_ACCENT}
+                            width={12}
+                            opacity={routeHaloOpacity}
+                            interactive={false}
+                        />
+                        <MapRoute
+                            coordinates={animatedCoords}
+                            color={MAP_ACCENT}
+                            width={4}
+                            opacity={routeLineOpacity}
+                        />
                         {showTiles && (
                             <MapGeoJSON
                                 data={tileData}
