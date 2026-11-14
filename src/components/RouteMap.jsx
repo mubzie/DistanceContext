@@ -40,6 +40,19 @@ const STRAIGHT_LINE_COLOR = "#94a3b8";
 // grey straight line; labels carry the name so colour is not the only cue.
 const LANDMARK_COLOR = "#d97706";
 
+const STRAIGHT_LINE_DASH = [4, 6];
+const PLACE_LINE_DASH = [1, 1.5];
+const RING_FILL_PAINT = {
+    "fill-color": MAP_ACCENT,
+    "fill-opacity": 0.08,
+};
+const RING_LINE_PAINT = {
+    "line-color": MAP_ACCENT,
+    "line-width": 2,
+    "line-opacity": 0.4,
+    "line-dasharray": [4, 8],
+};
+
 function prefersReducedMotion() {
     return (
         typeof window !== "undefined" &&
@@ -222,17 +235,6 @@ export function RouteMap({
         }
     }, [route?.start, route?.end]);
 
-    const animatedCoords =
-        actualRouteCoords && actualRouteCoords.length > 1
-            ? actualRouteCoords.slice(
-                  0,
-                  Math.max(
-                      1,
-                      Math.floor(animProgress * actualRouteCoords.length),
-                  ),
-              )
-            : [];
-
     const markerClass = `h-4 w-4 rounded-full border-2 border-white shadow-lg ${
         bouncing ? "animate-bounce motion-reduce:animate-none" : ""
     }`;
@@ -253,18 +255,42 @@ export function RouteMap({
 
     const mapZoom = route ? 10 : ringLocation ? REGION_ZOOM : NEUTRAL_ZOOM;
 
-    const straightLineCoords = route
-        ? [
-              [route.startCoords[1], route.startCoords[0]],
-              [route.endCoords[1], route.endCoords[0]],
-          ]
-        : [];
+    const straightLineCoords = useMemo(
+        () =>
+            route
+                ? [
+                      [route.startCoords[1], route.startCoords[0]],
+                      [route.endCoords[1], route.endCoords[0]],
+                  ]
+                : [],
+        [route?.startCoords, route?.endCoords],
+    );
+
+    const hasRouteLine = actualRouteCoords?.length > 1;
+
+    const routeLine = useMemo(
+        () => (hasRouteLine ? actualRouteCoords : straightLineCoords),
+        [hasRouteLine, actualRouteCoords, straightLineCoords],
+    );
+
+    const animatedCoords = useMemo(
+        () =>
+            actualRouteCoords && actualRouteCoords.length > 1
+                ? actualRouteCoords.slice(
+                      0,
+                      Math.max(
+                          1,
+                          Math.floor(animProgress * actualRouteCoords.length),
+                      ),
+                  )
+                : [],
+        [actualRouteCoords, animProgress],
+    );
 
     // Each label carries its own line's length: the dashed line is the endpoint
     // span, the route line the road distance OSRM measured for it.
     const straightLineKm = route?.baseDistanceKm ?? routeDistanceKm;
     const routeLineKm = actualRouteKm ?? displayDistanceKm;
-    const hasRouteLine = actualRouteCoords?.length > 1;
 
     // When the road barely deviates the dashed line hides under the route, so
     // its label would only repeat the same number. Half a kilometre or 5% of
@@ -359,7 +385,6 @@ export function RouteMap({
         };
     }, []);
 
-    const routeLine = hasRouteLine ? actualRouteCoords : straightLineCoords;
     const tiles = useMemo(
         () => tileLandmark(comparisonFrame, routeLine),
         [comparisonFrame, routeLine],
@@ -393,21 +418,47 @@ export function RouteMap({
     const routeHaloOpacity = routeDimmed ? 0.05 : 0.15;
     const straightOpacity = routeDimmed ? 0.2 : 0.5;
 
-    const travelLength = polylineLengthKm(routeLine);
-    const travelerPoint =
-        travelProgress == null
-            ? null
-            : pointAtDistance(routeLine, travelProgress * travelLength);
-    const lookAheadKm = Math.min(0.12, Math.max(0.04, travelLength * 0.08));
-    const followCenter =
-        travelProgress == null
-            ? null
-            : pointAtDistance(
-                  routeLine,
-                  Math.min(travelLength, travelProgress * travelLength + lookAheadKm),
-              );
+    const tileLinePaint = useMemo(
+        () => ({
+            "line-color": LANDMARK_COLOR,
+            "line-width": 4,
+            "line-opacity": routeDimmed ? 0.25 : 0.9,
+            "line-dasharray": [1.5, 3],
+        }),
+        [routeDimmed],
+    );
+
+    const travelLength = useMemo(() => polylineLengthKm(routeLine), [routeLine]);
+    const lookAheadKm = useMemo(
+        () => Math.min(0.12, Math.max(0.04, travelLength * 0.08)),
+        [travelLength],
+    );
+    const travelerPoint = useMemo(
+        () =>
+            travelProgress == null
+                ? null
+                : pointAtDistance(routeLine, travelProgress * travelLength),
+        [routeLine, travelProgress, travelLength],
+    );
+    const followCenter = useMemo(
+        () =>
+            travelProgress == null
+                ? null
+                : pointAtDistance(
+                      routeLine,
+                      Math.min(
+                          travelLength,
+                          travelProgress * travelLength + lookAheadKm,
+                      ),
+                  ),
+        [routeLine, travelProgress, travelLength, lookAheadKm],
+    );
     const canTravel =
-        hasRouteLine && animProgress >= 1 && !isRouteLoading && travelLength > 0.2 && !travelStarting;
+        hasRouteLine &&
+        animProgress >= 1 &&
+        !isRouteLoading &&
+        travelLength > 0.2 &&
+        !travelStarting;
     const canSpin =
         mode === "distance" &&
         routeDistanceKm > 0 &&
@@ -625,7 +676,7 @@ export function RouteMap({
                                 color={STRAIGHT_LINE_COLOR}
                                 width={2}
                                 opacity={straightOpacity}
-                                dashArray={[4, 6]}
+                                dashArray={STRAIGHT_LINE_DASH}
                             />
                         )}
                         {/* These two layers must stay mounted and stay before the comparison
@@ -650,12 +701,7 @@ export function RouteMap({
                                 data={tileData}
                                 fillPaint={false}
                                 interactive={false}
-                                linePaint={{
-                                    "line-color": LANDMARK_COLOR,
-                                    "line-width": 4,
-                                    "line-opacity": routeDimmed ? 0.25 : 0.9,
-                                    "line-dasharray": [1.5, 3],
-                                }}
+                                linePaint={tileLinePaint}
                             />
                         )}
                         {showTiles && tiles.length > 1 && (
@@ -750,7 +796,7 @@ export function RouteMap({
                                     color={MAP_ACCENT}
                                     width={3}
                                     opacity={0.9}
-                                    dashArray={[1, 1.5]}
+                                    dashArray={PLACE_LINE_DASH}
                                     interactive={false}
                                 />
                                 <MapMarker
@@ -865,16 +911,8 @@ export function RouteMap({
                         {ringData && (
                             <MapGeoJSON
                                 data={ringData}
-                                fillPaint={{
-                                    "fill-color": MAP_ACCENT,
-                                    "fill-opacity": 0.08,
-                                }}
-                                linePaint={{
-                                    "line-color": MAP_ACCENT,
-                                    "line-width": 2,
-                                    "line-opacity": 0.4,
-                                    "line-dasharray": [4, 8],
-                                }}
+                                fillPaint={RING_FILL_PAINT}
+                                linePaint={RING_LINE_PAINT}
                             />
                         )}
                         <MapControls
