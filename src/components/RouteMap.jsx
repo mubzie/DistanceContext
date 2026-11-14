@@ -361,9 +361,10 @@ export function RouteMap({
         (camera === "route" || camera === "travel" || camera === "held");
     const showLandmark = camera === "landmark" && landmarkCoords.length === 2;
     const routeDimmed = camera === "landmark" || camera === "ring";
-    const routeLineOpacity = routeDimmed ? 0.2 : 0.9;
-    const routeHaloOpacity = routeDimmed ? 0.04 : 0.15;
-    const straightOpacity = routeDimmed ? 0.15 : 0.5;
+    const contextOpacity = routeDimmed ? 0.35 : 1;
+    const routeLineOpacity = routeDimmed ? 0.3 : 0.9;
+    const routeHaloOpacity = routeDimmed ? 0.05 : 0.15;
+    const straightOpacity = routeDimmed ? 0.2 : 0.5;
 
     const travelLength = polylineLengthKm(routeLine);
     const travelerPoint =
@@ -706,6 +707,7 @@ export function RouteMap({
                                     srLabel="Straight line"
                                     distanceKm={straightLineKm}
                                     distanceUnit={distanceUnit}
+                                    style={{ opacity: contextOpacity }}
                                 />
                             </MapMarker>
                         )}
@@ -721,7 +723,10 @@ export function RouteMap({
                                     srLabel="Route"
                                     distanceKm={routeLineKm}
                                     distanceUnit={distanceUnit}
-                                    style={{ opacity: routeLabelOpacity }}
+                                    style={{
+                                        opacity:
+                                            routeLabelOpacity * contextOpacity,
+                                    }}
                                 />
                             </MapMarker>
                         )}
@@ -731,7 +736,10 @@ export function RouteMap({
                                     longitude={route.startCoords[1]}
                                     latitude={route.startCoords[0]}
                                 >
-                                    <MarkerContent aria-label={route.start}>
+                                    <MarkerContent
+                                        aria-label={route.start}
+                                        style={{ opacity: contextOpacity }}
+                                    >
                                         <div
                                             className={`${markerClass} bg-foreground`}
                                         />
@@ -742,7 +750,10 @@ export function RouteMap({
                                     longitude={route.endCoords[1]}
                                     latitude={route.endCoords[0]}
                                 >
-                                    <MarkerContent aria-label={route.end}>
+                                    <MarkerContent
+                                        aria-label={route.end}
+                                        style={{ opacity: contextOpacity }}
+                                    >
                                         <div
                                             className={`${markerClass} bg-foreground`}
                                         />
