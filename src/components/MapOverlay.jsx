@@ -1,14 +1,13 @@
 import { Footprints, Car } from "lucide-react";
 import {
     formatNumber,
-    formatTime,
     formatTimeShort,
     distanceInUnit,
     distancePrecision,
 } from "../utils/format";
 
-// The traveler counts up from zero. formatTime floors at one minute, which
-// would show "1 minute" before anything has moved.
+// The traveler counts up from zero; the compact formatter floors at one
+// minute, which would show "1 min" before anything has moved.
 function formatCountedTime(minutes) {
     const rounded = Math.max(0, Math.round(minutes));
     // formatTimeShort floors at one minute; the traveler needs a real zero.
@@ -33,10 +32,11 @@ export function MapOverlay({
     );
     const unit = distanceUnit;
     const isCounting = minutesOverride != null;
-    const displayTime =
-        !isCounting
-            ? formatTime(estimatedMinutes)
-            : formatCountedTime(minutesOverride);
+    // Keep one compact format whether or not the clock is counting, so the
+    // card does not resize when the trip starts or finishes.
+    const displayTime = isCounting
+        ? formatCountedTime(minutesOverride)
+        : formatTimeShort(estimatedMinutes);
     const timeLabel = isCounting ? "elapsed" : "time";
 
     return (

@@ -1009,18 +1009,27 @@ function MapRoute({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isLoaded, map]);
 
-    // When coordinates change, update the source data
+    // When coordinates change, update the source data. An empty coordinate set
+    // must clear the source: callers keep layers mounted and rely on mount
+    // order (see RouteMap's comparison layering), so leaving the last geometry
+    // in place would draw a stale route after a pair change or a cleared
+    // distance.
     useEffect(() => {
-        if (!isLoaded || !map || coordinates.length < 2) return;
+        if (!isLoaded || !map) return;
 
         const source = map.getSource(sourceId);
-        if (source) {
-            source.setData({
-                type: "Feature",
-                properties: {},
-                geometry: { type: "LineString", coordinates },
-            });
+        if (!source) return;
+
+        if (coordinates.length < 2) {
+            source.setData({ type: "FeatureCollection", features: [] });
+            return;
         }
+
+        source.setData({
+            type: "Feature",
+            properties: {},
+            geometry: { type: "LineString", coordinates },
+        });
     }, [isLoaded, map, coordinates, sourceId]);
 
     useEffect(() => {

@@ -551,7 +551,14 @@ export function RouteMap({
 
         setTravelStarting(true);
 
-        const onMoveEnd = () => {
+        let started = false;
+        let fallbackTimer = null;
+
+        const startTrip = () => {
+            if (started) return;
+            started = true;
+            if (fallbackTimer) clearTimeout(fallbackTimer);
+            map.off("moveend", startTrip);
             startingCleanupRef.current = null;
             setTravelStarting(false);
             setTravelProgress(0);
@@ -561,14 +568,21 @@ export function RouteMap({
             setCamera("travel");
         };
 
-        map.once("moveend", onMoveEnd);
-
         startingCleanupRef.current = () => {
-            map.off("moveend", onMoveEnd);
+            if (started) return;
+            started = true;
+            if (fallbackTimer) clearTimeout(fallbackTimer);
+            map.off("moveend", startTrip);
             map.stop();
         };
 
         map.easeTo({ center: firstCenter, zoom: followZoom, duration: 700 });
+        // Attach after easeTo: stopping an in-flight fit fires its own
+        // moveend, and that must not start the trip before the lead-in runs.
+        map.on("moveend", startTrip);
+        // If the camera is already at the target, no moveend is guaranteed;
+        // start anyway so the button cannot get stuck on Stop.
+        fallbackTimer = setTimeout(startTrip, 1000);
     }, [canTravel, routeLine, travelLength]);
 
     const spinRing = useCallback(() => {
@@ -669,20 +683,22 @@ export function RouteMap({
                         {camera === "travel" && (
                             <CancelFollowOnDrag onDrag={releaseFollow} />
                         )}
-                        {/* Straight-line comparison between endpoints mounts before the comparison layer. */}
-                        {route && (
-                            <MapRoute
-                                coordinates={straightLineCoords}
-                                color={STRAIGHT_LINE_COLOR}
-                                width={2}
-                                opacity={straightOpacity}
-                                dashArray={STRAIGHT_LINE_DASH}
-                            />
-                        )}
+                        {/* This mounts before the route layers below so the road stays
+                            on top where the two overlap. It is always mounted for the
+                            same reason the route layers are: MapLibre appends layers
+                            in mount order, and an empty source draws nothing. */}
+                        <MapRoute
+                            coordinates={straightLineCoords}
+                            color={STRAIGHT_LINE_COLOR}
+                            width={2}
+                            opacity={straightOpacity}
+                            dashArray={STRAIGHT_LINE_DASH}
+                        />
                         {/* These two layers must stay mounted and stay before the comparison
                             layer below. MapLibre appends layers in mount order; remounting the
                             route later puts the solid blue line over the amber tiles and hides
-                            them. Empty coordinates are fine — the source just stays empty. */}
+                            them. Empty coordinates are fine — MapRoute clears the source so
+                            no stale line is left behind. */}
                         <MapRoute
                             coordinates={animatedCoords}
                             color={MAP_ACCENT}
@@ -854,7 +870,7 @@ export function RouteMap({
                                     distanceUnit={distanceUnit}
                                     style={{
                                         opacity:
-                                            travelProgress != null
+                                            travelRunning || travelStarting
                                                 ? 0
                                                 : routeLabelOpacity *
                                                   contextOpacity,
