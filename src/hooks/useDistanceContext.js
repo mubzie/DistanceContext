@@ -18,7 +18,7 @@ import {
     forwardGeocode,
     locationViewbox,
 } from "../utils/geocode";
-import { isUsableLocation } from "../utils/location";
+import { isUsableLocation, shouldUseLagosFallback } from "../utils/location";
 
 const speedByMode = {
     walking: 5,
@@ -27,10 +27,10 @@ const speedByMode = {
 
 const LAGOS_CENTER = { lat: 6.5244, lng: 3.3792 };
 
-// Within this distance of central Lagos the curated place index is a valid
-// stand-in for live nearby data. Farther away it would present Lagos routes as
-// "nearby context" for places it isn't, so the fallback is deliberately
-// limited to the app's home region.
+// Within 50 km of central Lagos AND within Lagos State (NG-LA), the curated
+// place index is a valid stand-in for live nearby data. Farther away or in
+// neighboring states (e.g. Ogun State), it would present Lagos routes as
+// "nearby context" for places it isn't, so the fallback is strictly gated.
 const LAGOS_FALLBACK_RADIUS_KM = 50;
 const PREFS_KEY = "dc_prefs";
 
@@ -72,6 +72,12 @@ export function useDistanceContext() {
     const activeLocation = locationUsable ? geoLocation : null;
     const hasLocation = Boolean(activeLocation);
 
+    const [locationName, setLocationName] = useState("");
+    const [locationRegion, setLocationRegion] = useState(null);
+    const [locationQuery, setLocationQuery] = useState("");
+    const [locationSearchLoading, setLocationSearchLoading] = useState(false);
+    const [locationSearchError, setLocationSearchError] = useState(null);
+
     const {
         places: remotePlaces,
         loading: placesLoading,
@@ -79,18 +85,22 @@ export function useDistanceContext() {
         retry: retryPlaces,
     } = useNearbyPlaces(activeLocation);
 
-    // Live places win; when they're missing or stale-failed inside the Lagos
-    // region, the curated index keeps distance mode (pairs, suggestions,
-    // autocomplete) working instead of going silently blank.
+    // Live places win; when they're missing or stale-failed inside Lagos State,
+    // the curated index keeps distance mode (pairs, suggestions, autocomplete)
+    // working instead of going silently blank. Only applies if confirmed to be
+    // in Lagos State (NG-LA) and within the 50 km radius.
     const useCuratedFallback = useMemo(() => {
         if (!activeLocation) return false;
-        return (
-            haversineDistanceKm(
-                [activeLocation.lat, activeLocation.lng],
-                [LAGOS_CENTER.lat, LAGOS_CENTER.lng],
-            ) <= LAGOS_FALLBACK_RADIUS_KM
+        const distanceKm = haversineDistanceKm(
+            [activeLocation.lat, activeLocation.lng],
+            [LAGOS_CENTER.lat, LAGOS_CENTER.lng],
         );
-    }, [activeLocation]);
+        return shouldUseLagosFallback({
+            state: locationRegion?.state,
+            stateCode: locationRegion?.stateCode,
+            distanceKm,
+        });
+    }, [activeLocation, locationRegion]);
 
     const nearbyPlaces = useMemo(() => {
         if (!activeLocation || !useCuratedFallback) return remotePlaces ?? [];
@@ -105,12 +115,6 @@ export function useDistanceContext() {
         hasLocation && useCuratedFallback && Boolean(remotePlacesError);
     const placesError =
         hasLocation && !placesFallback ? remotePlacesError : null;
-
-    const [locationName, setLocationName] = useState("");
-    const [locationRegion, setLocationRegion] = useState(null);
-    const [locationQuery, setLocationQuery] = useState("");
-    const [locationSearchLoading, setLocationSearchLoading] = useState(false);
-    const [locationSearchError, setLocationSearchError] = useState(null);
 
     const saved = loadPrefs();
 
