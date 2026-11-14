@@ -20,6 +20,7 @@ import { Button } from "./ui/button";
 import { geojsonLineMidpoint } from "../utils/distance";
 import { formatDistance } from "../utils/format";
 import {
+    frameLegend,
     placeNearestRadius,
     pointAtDistance,
     polylineLengthKm,
@@ -564,10 +565,49 @@ export function RouteMap({
                                 linePaint={{
                                     "line-color": LANDMARK_COLOR,
                                     "line-width": 4,
-                                    "line-opacity": routeDimmed ? 0.25 : 0.85,
-                                    "line-dasharray": [2, 2],
+                                    "line-opacity": routeDimmed ? 0.25 : 0.9,
+                                    "line-dasharray": [1.5, 3],
                                 }}
                             />
+                        )}
+                        {showTiles && tiles.length > 1 && (
+                            <>
+                                {tiles.slice(1).map((piece, i) => (
+                                    <MapMarker
+                                        key={`tile-boundary-start-${i + 1}`}
+                                        longitude={piece.coordinates[0][0]}
+                                        latitude={piece.coordinates[0][1]}
+                                        className="pointer-events-none"
+                                    >
+                                        <MarkerContent aria-hidden="true" className="pointer-events-none">
+                                            <div
+                                                className="h-1.5 w-1.5 rounded-full ring-1 ring-white"
+                                                style={{ backgroundColor: LANDMARK_COLOR }}
+                                            />
+                                        </MarkerContent>
+                                    </MapMarker>
+                                ))}
+                                {(() => {
+                                    const lastPiece = tiles[tiles.length - 1];
+                                    const endCoord =
+                                        lastPiece.coordinates[lastPiece.coordinates.length - 1];
+                                    return (
+                                        <MapMarker
+                                            key="tile-boundary-end"
+                                            longitude={endCoord[0]}
+                                            latitude={endCoord[1]}
+                                            className="pointer-events-none"
+                                        >
+                                            <MarkerContent aria-hidden="true" className="pointer-events-none">
+                                                <div
+                                                    className="h-1.5 w-1.5 rounded-full ring-1 ring-white"
+                                                    style={{ backgroundColor: LANDMARK_COLOR }}
+                                                />
+                                            </MarkerContent>
+                                        </MapMarker>
+                                    );
+                                })()}
+                            </>
                         )}
                         {showLandmark && (
                             <MapRoute
@@ -845,6 +885,14 @@ export function RouteMap({
                         }
                         travelMode={travelMode}
                         distanceUnit={distanceUnit}
+                        comparison={
+                            showTiles
+                                ? {
+                                      text: frameLegend(comparisonFrame),
+                                      color: LANDMARK_COLOR,
+                                  }
+                                : null
+                        }
                     />
                 </div>
             </CardContent>

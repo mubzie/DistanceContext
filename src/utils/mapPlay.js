@@ -156,3 +156,12 @@ export function travelDurationMs(lengthKm) {
     if (!Number.isFinite(lengthKm) || lengthKm <= 0) return 0;
     return Math.min(8000, Math.max(3000, lengthKm * 400));
 }
+
+export function frameLegend(frame) {
+    const label = frame?.anchor?.label;
+    if (!label) return "";
+    if (frame.kind === "times") return `${frame.ladder} ${label}`;
+    if (frame.kind === "fraction") return `${frame.percent}% of ${label}`;
+    if (frame.kind === "same") return `the length of ${label}`;
+    return "";
+}

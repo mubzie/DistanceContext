@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { haversineDistanceKm } from "./distance";
 import {
+    frameLegend,
     pieceLengthsKm,
     placeNearestRadius,
     pointAtDistance,
@@ -110,5 +111,38 @@ describe("travelDurationMs", () => {
         expect(travelDurationMs(100)).toBe(8000);
         expect(travelDurationMs(1)).toBe(3000);
         expect(travelDurationMs(0)).toBe(0);
+    });
+});
+
+describe("frameLegend", () => {
+    it("formats times, fraction, and same frames", () => {
+        expect(
+            frameLegend({
+                kind: "times",
+                ladder: "2×",
+                anchor: { label: "Third Mainland Bridge" },
+            }),
+        ).toBe("2× Third Mainland Bridge");
+
+        expect(
+            frameLegend({
+                kind: "fraction",
+                percent: 29,
+                anchor: { label: "Eko Bridge" },
+            }),
+        ).toBe("29% of Eko Bridge");
+
+        expect(
+            frameLegend({
+                kind: "same",
+                anchor: { label: "the Eko Bridge" },
+            }),
+        ).toBe("the length of the Eko Bridge");
+    });
+
+    it("returns an empty string for null or missing labels", () => {
+        expect(frameLegend(null)).toBe("");
+        expect(frameLegend({})).toBe("");
+        expect(frameLegend({ anchor: {} })).toBe("");
     });
 });

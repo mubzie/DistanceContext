@@ -21,6 +21,7 @@ export function MapOverlay({
     travelMode,
     distanceUnit,
     minutesOverride = null,
+    comparison = null,
 }) {
     if (!route || !distanceKm) return null;
 
@@ -66,6 +67,29 @@ export function MapOverlay({
                         </span>
                     </div>
                 </div>
+                {comparison?.text && (
+                    <div className="flex items-center gap-1.5 text-[11px] md:text-xs opacity-80">
+                        <svg
+                            width="16"
+                            height="4"
+                            viewBox="0 0 16 4"
+                            className="shrink-0"
+                            aria-hidden="true"
+                        >
+                            <line
+                                x1="1"
+                                y1="2"
+                                x2="15"
+                                y2="2"
+                                stroke={comparison.color}
+                                strokeWidth="3"
+                                strokeLinecap="round"
+                                strokeDasharray="3 3"
+                            />
+                        </svg>
+                        <span className="truncate">{comparison.text}</span>
+                    </div>
+                )}
             </div>
         </div>
     );
