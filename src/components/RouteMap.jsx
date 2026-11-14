@@ -107,6 +107,7 @@ function circleGeoJSON(lat, lng, radiusKm, points = 64) {
 function LineLabel({
     color,
     dashed = false,
+    label,
     srLabel,
     distanceKm,
     distanceUnit,
@@ -136,8 +137,11 @@ function LineLabel({
                         strokeDasharray={dashed ? "3 3" : undefined}
                     />
                 </svg>
-                <span className="sr-only">{srLabel}</span>
-                <span className="tabular-nums text-foreground">
+                {label && (
+                    <span className="max-w-[9rem] truncate">{label}</span>
+                )}
+                {srLabel && <span className="sr-only">{srLabel}</span>}
+                <span className="tabular-nums text-foreground shrink-0">
                     {formatDistance(distanceKm, distanceUnit)}
                 </span>
             </div>
@@ -627,7 +631,7 @@ export function RouteMap({
                             >
                                 <LineLabel
                                     color={LANDMARK_COLOR}
-                                    srLabel={focusedFrame.anchor.label}
+                                    label={focusedFrame.anchor.label}
                                     distanceKm={focusedFrame.spanKm}
                                     distanceUnit={distanceUnit}
                                 />
