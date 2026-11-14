@@ -174,11 +174,14 @@ export function RouteMap({
     const [spinNonce, setSpinNonce] = useState(0);
     const [travelProgress, setTravelProgress] = useState(null);
     const [travelRunning, setTravelRunning] = useState(false);
+    const [travelStarting, setTravelStarting] = useState(false);
     const [travelFollow, setTravelFollow] = useState(false);
     const followRef = useRef(false);
     const travelRef = useRef(null);
     const animRef = useRef(null);
     const startTimeRef = useRef(null);
+    const mapRef = useRef(null);
+    const startingCleanupRef = useRef(null);
 
     useEffect(() => {
         if (!actualRouteCoords || actualRouteCoords.length < 2) {
@@ -300,6 +303,11 @@ export function RouteMap({
     const focusedId = focusedFrame?.anchor?.id ?? null;
 
     useEffect(() => {
+        if (startingCleanupRef.current) {
+            startingCleanupRef.current();
+            startingCleanupRef.current = null;
+        }
+        setTravelStarting(false);
         setCamera("route");
         setRingPick(null);
         setTravelRunning(false);
@@ -309,6 +317,11 @@ export function RouteMap({
     }, [pairKey]);
 
     useEffect(() => {
+        if (startingCleanupRef.current) {
+            startingCleanupRef.current();
+            startingCleanupRef.current = null;
+        }
+        setTravelStarting(false);
         setTravelRunning(false);
         setTravelProgress(null);
         setTravelFollow(false);
@@ -317,6 +330,11 @@ export function RouteMap({
     }, [lineKey]);
 
     useEffect(() => {
+        if (startingCleanupRef.current) {
+            startingCleanupRef.current();
+            startingCleanupRef.current = null;
+        }
+        setTravelStarting(false);
         if (!focusedId || frameChord(focusedFrame).length < 2) {
             setCamera((current) => (current === "landmark" ? "route" : current));
             return;
@@ -331,6 +349,15 @@ export function RouteMap({
         // the frame object would pull the camera back after Back to route.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [focusedId]);
+
+    useEffect(() => {
+        return () => {
+            if (startingCleanupRef.current) {
+                startingCleanupRef.current();
+                startingCleanupRef.current = null;
+            }
+        };
+    }, []);
 
     const routeLine = hasRouteLine ? actualRouteCoords : straightLineCoords;
     const tiles = useMemo(
@@ -371,8 +398,16 @@ export function RouteMap({
         travelProgress == null
             ? null
             : pointAtDistance(routeLine, travelProgress * travelLength);
+    const lookAheadKm = Math.min(0.12, Math.max(0.04, travelLength * 0.08));
+    const followCenter =
+        travelProgress == null
+            ? null
+            : pointAtDistance(
+                  routeLine,
+                  Math.min(travelLength, travelProgress * travelLength + lookAheadKm),
+              );
     const canTravel =
-        hasRouteLine && animProgress >= 1 && !isRouteLoading && travelLength > 0.2;
+        hasRouteLine && animProgress >= 1 && !isRouteLoading && travelLength > 0.2 && !travelStarting;
     const canSpin =
         mode === "distance" &&
         routeDistanceKm > 0 &&
@@ -414,6 +449,11 @@ export function RouteMap({
     }, []);
 
     const stopTravel = useCallback(() => {
+        if (startingCleanupRef.current) {
+            startingCleanupRef.current();
+            startingCleanupRef.current = null;
+        }
+        setTravelStarting(false);
         setTravelRunning(false);
         setTravelProgress(null);
         setTravelFollow(false);
@@ -432,12 +472,53 @@ export function RouteMap({
             setCamera("route");
             return;
         }
-        setTravelProgress(0);
-        setTravelRunning(true);
-        setTravelFollow(true);
-        followRef.current = true;
-        setCamera("travel");
-    }, [canTravel]);
+
+        const map = mapRef.current;
+        const lookAhead = Math.min(0.12, Math.max(0.04, travelLength * 0.08));
+        const firstCenter = pointAtDistance(
+            routeLine,
+            Math.min(travelLength, lookAhead),
+        );
+
+        if (!map || !firstCenter) {
+            setTravelProgress(0);
+            setTravelRunning(true);
+            setTravelFollow(true);
+            followRef.current = true;
+            setCamera("travel");
+            return;
+        }
+
+        const currentZoom =
+            typeof map.getZoom === "function" ? map.getZoom() : 10;
+        const followZoom = Math.min(15, Math.max(13, currentZoom + 2));
+
+        if (startingCleanupRef.current) {
+            startingCleanupRef.current();
+            startingCleanupRef.current = null;
+        }
+
+        setTravelStarting(true);
+
+        const onMoveEnd = () => {
+            startingCleanupRef.current = null;
+            setTravelStarting(false);
+            setTravelProgress(0);
+            setTravelRunning(true);
+            setTravelFollow(true);
+            followRef.current = true;
+            setCamera("travel");
+        };
+
+        map.once("moveend", onMoveEnd);
+
+        startingCleanupRef.current = () => {
+            map.off("moveend", onMoveEnd);
+            map.stop();
+        };
+
+        map.easeTo({ center: firstCenter, zoom: followZoom, duration: 700 });
+    }, [canTravel, routeLine, travelLength]);
 
     const spinRing = useCallback(() => {
         if (!canSpin) return;
@@ -468,13 +549,14 @@ export function RouteMap({
         mapStatus = `Showing ${focusedFrame.anchor.label}`;
     } else if (camera === "ring" && ringPick) {
         mapStatus = `${ringPick.place.name} is ${formatDistance(ringPick.distanceKm, distanceUnit)} from you`;
-    } else if (travelRunning) {
+    } else if (travelRunning || travelStarting) {
         mapStatus =
             travelMode === "walking" ? "Walking the route" : "Driving the route";
     } else if (travelProgress != null && travelProgress >= 1) {
         mapStatus = "End of the route";
     }
     const showBack = camera !== "route" || ringPick != null;
+    const isTraveling = travelRunning || travelStarting;
 
     return (
         <Card className="rounded-none w-full h-full">
@@ -491,6 +573,7 @@ export function RouteMap({
             <CardContent className="h-full p-2">
                 <div className="relative overflow-hidden rounded-[.5rem] h-full">
                     <Map
+                        ref={mapRef}
                         center={center}
                         zoom={mapZoom}
                         className="h-full w-full"
@@ -526,10 +609,10 @@ export function RouteMap({
                                     include={camera === "ring" ? ringPick?.place : null}
                                 />
                             )}
-                        {camera === "travel" && travelFollow && travelerPoint && (
+                        {camera === "travel" && travelFollow && followCenter && (
                             <FollowTraveler
-                                lng={travelerPoint[0]}
-                                lat={travelerPoint[1]}
+                                lng={followCenter[0]}
+                                lat={followCenter[1]}
                             />
                         )}
                         {camera === "travel" && (
@@ -725,7 +808,10 @@ export function RouteMap({
                                     distanceUnit={distanceUnit}
                                     style={{
                                         opacity:
-                                            routeLabelOpacity * contextOpacity,
+                                            travelProgress != null
+                                                ? 0
+                                                : routeLabelOpacity *
+                                                  contextOpacity,
                                     }}
                                 />
                             </MapMarker>
@@ -814,7 +900,7 @@ export function RouteMap({
                         <p className="sr-only" role="status">
                             {mapStatus}
                         </p>
-                        {travelRunning ? (
+                        {isTraveling ? (
                             <Button
                                 type="button"
                                 className="h-10 md:h-8 shadow-md"
