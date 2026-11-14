@@ -1,7 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+    GOOD_ACCURACY_M,
+    LOCATION_REFRESH_AFTER_MS,
+    LOCATION_SETTLE_MS,
+} from "../utils/location";
 
 const HIGH_ACCURACY_TIMEOUT_MS = 10000;
-const MAX_AGE_MS = 60000;
 // PositionError code for a timed-out fix (PositionError.TIMEOUT === 3).
 const POSITION_TIMEOUT_CODE = 3;
 
@@ -18,17 +22,42 @@ function locationErrorMessage(error) {
     }
 }
 
-// Single-shot geolocation with a manual refresh path. High accuracy is tried
-// first; on timeout the request is retried once at default accuracy so slow
-// GPS fixes don't strand the user. There is no implicit default location —
-// callers decide what "no location" means (hint, manual entry, map-only
-// fallback center).
+// Geolocation with a best-fix watch window and manual refresh path. High accuracy
+// watchPosition is started and settles within LOCATION_SETTLE_MS (or early if accuracy
+// <= GOOD_ACCURACY_M). The first fix is kept immediately so the UI is responsive, and
+// any subsequent fix with better accuracy replaces it. Stale GPS fixes (>5 min) are
+// refreshed automatically when the tab becomes visible again.
 export function useGeolocation() {
     const [status, setStatus] = useState("idle");
     const [location, setLocation] = useState(null);
     const [error, setError] = useState(null);
+    const [refining, setRefining] = useState(false);
+
+    const watchRef = useRef(null);
+    const settleTimerRef = useRef(null);
+    const lastFixAtRef = useRef(null);
+
+    const stopWatch = useCallback(() => {
+        if (watchRef.current != null) {
+            if (
+                typeof navigator !== "undefined" &&
+                "geolocation" in navigator &&
+                typeof navigator.geolocation.clearWatch === "function"
+            ) {
+                navigator.geolocation.clearWatch(watchRef.current);
+            }
+            watchRef.current = null;
+        }
+        if (settleTimerRef.current != null) {
+            clearTimeout(settleTimerRef.current);
+            settleTimerRef.current = null;
+        }
+        setRefining(false);
+    }, []);
 
     const requestLocation = useCallback(() => {
+        stopWatch();
+
         const isLocalHost =
             typeof window !== "undefined" &&
             ["localhost", "127.0.0.1", "[::1]", "::1"].includes(
@@ -56,50 +85,128 @@ export function useGeolocation() {
 
         setStatus("locating");
         setError(null);
+        setRefining(true);
 
-        const tryGet = (highAccuracy) => {
-            navigator.geolocation.getCurrentPosition(
-                (position) => {
-                    setLocation({
-                        lat: position.coords.latitude,
-                        lng: position.coords.longitude,
-                        accuracyMeters: position.coords.accuracy ?? null,
-                        source: "gps",
-                    });
-                    setStatus("ready");
-                },
-                (err) => {
-                    if (err.code === POSITION_TIMEOUT_CODE && highAccuracy) {
-                        tryGet(false);
-                    } else {
-                        setError(locationErrorMessage(err));
-                        setStatus("error");
-                    }
-                },
-                {
-                    enableHighAccuracy: highAccuracy,
-                    timeout: HIGH_ACCURACY_TIMEOUT_MS,
-                    maximumAge: MAX_AGE_MS,
-                },
-            );
+        let gotAnyFix = false;
+        let bestAccuracy = Infinity;
+
+        const onPosition = (position) => {
+            const accuracy = position.coords.accuracy ?? null;
+            // Treat omitted accuracy as high precision so it is stored
+            const accuracyValue = accuracy != null ? accuracy : 0;
+
+            if (!gotAnyFix || accuracyValue < bestAccuracy) {
+                gotAnyFix = true;
+                bestAccuracy = accuracyValue;
+                lastFixAtRef.current = Date.now();
+                setLocation({
+                    lat: position.coords.latitude,
+                    lng: position.coords.longitude,
+                    accuracyMeters: accuracy,
+                    source: "gps",
+                });
+                setStatus("ready");
+            }
+
+            if (accuracy != null && accuracy <= GOOD_ACCURACY_M) {
+                stopWatch();
+            }
         };
 
-        tryGet(true);
-    }, []);
+        const onError = (err) => {
+            if (gotAnyFix) return;
+            stopWatch();
+            setError(locationErrorMessage(err));
+            setStatus("error");
+        };
+
+        settleTimerRef.current = setTimeout(() => {
+            stopWatch();
+            if (!gotAnyFix) {
+                setError(locationErrorMessage({ code: POSITION_TIMEOUT_CODE }));
+                setStatus("error");
+            }
+        }, LOCATION_SETTLE_MS);
+
+        if (typeof navigator.geolocation.watchPosition === "function") {
+            try {
+                watchRef.current = navigator.geolocation.watchPosition(
+                    onPosition,
+                    onError,
+                    {
+                        enableHighAccuracy: true,
+                        timeout: HIGH_ACCURACY_TIMEOUT_MS,
+                        maximumAge: 0,
+                    },
+                );
+            } catch {
+                navigator.geolocation.getCurrentPosition(onPosition, onError, {
+                    enableHighAccuracy: true,
+                    timeout: HIGH_ACCURACY_TIMEOUT_MS,
+                    maximumAge: 0,
+                });
+            }
+        } else {
+            navigator.geolocation.getCurrentPosition(onPosition, onError, {
+                enableHighAccuracy: true,
+                timeout: HIGH_ACCURACY_TIMEOUT_MS,
+                maximumAge: 0,
+            });
+        }
+    }, [stopWatch]);
 
     useEffect(() => {
         requestLocation();
-    }, [requestLocation]);
+        return () => {
+            stopWatch();
+        };
+    }, [requestLocation, stopWatch]);
 
-    const setManualLocation = useCallback((lat, lng) => {
-        setLocation({ lat, lng, accuracyMeters: null, source: "manual" });
-        setStatus("ready");
-        setError(null);
-    }, []);
+    // Refresh stale GPS location when returning to the tab
+    useEffect(() => {
+        const handleVisibilityChange = () => {
+            if (
+                typeof document === "undefined" ||
+                document.visibilityState !== "visible"
+            ) {
+                return;
+            }
+            if (
+                location?.source === "gps" &&
+                status === "ready" &&
+                lastFixAtRef.current != null &&
+                Date.now() - lastFixAtRef.current > LOCATION_REFRESH_AFTER_MS
+            ) {
+                requestLocation();
+            }
+        };
+
+        if (typeof document !== "undefined") {
+            document.addEventListener("visibilitychange", handleVisibilityChange);
+            return () => {
+                document.removeEventListener(
+                    "visibilitychange",
+                    handleVisibilityChange,
+                );
+            };
+        }
+    }, [location?.source, status, requestLocation]);
+
+    const setManualLocation = useCallback(
+        (lat, lng) => {
+            stopWatch();
+            lastFixAtRef.current = Date.now();
+            setLocation({ lat, lng, accuracyMeters: null, source: "manual" });
+            setStatus("ready");
+            setError(null);
+        },
+        [stopWatch],
+    );
 
     return {
         location,
         loading: status === "idle" || status === "locating",
+        refining,
         error,
         status,
         source: location?.source ?? null,
