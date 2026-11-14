@@ -807,86 +807,72 @@ export function RouteMap({
                         </div>
                     )}
                     <div
-                        className={`absolute left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-col items-start gap-2 ${
+                        className={`absolute left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 ${
                             !ringLocation && !route ? "top-16" : "top-3"
                         }`}
                     >
                         <p className="sr-only" role="status">
                             {mapStatus}
                         </p>
-                        {route && (
+                        {travelRunning ? (
                             <Button
                                 type="button"
-                                size="sm"
-                                variant="outline"
-                                className="bg-background/90 shadow-md"
-                                disabled={!travelRunning && !canTravel}
-                                title={
-                                    travelRunning || canTravel
-                                        ? undefined
-                                        : isRouteLoading || animProgress < 1
-                                          ? "Route is still drawing"
-                                          : "No road to follow yet"
-                                }
+                                className="h-10 md:h-8 shadow-md"
                                 aria-label={
-                                    travelRunning
-                                        ? travelMode === "walking"
-                                            ? "Stop walking this route"
-                                            : "Stop driving this route"
-                                        : undefined
+                                    travelMode === "walking"
+                                        ? "Stop walking this route"
+                                        : "Stop driving this route"
                                 }
-                                onClick={travelRunning ? stopTravel : startTravel}
+                                onClick={stopTravel}
                             >
-                                {travelRunning ? (
-                                    "Stop"
-                                ) : travelMode === "walking" ? (
-                                    <>
-                                        <Footprints
-                                            className="h-3.5 w-3.5"
-                                            aria-hidden="true"
-                                        />
-                                        Walk this route
-                                    </>
-                                ) : (
-                                    <>
-                                        <Car
-                                            className="h-3.5 w-3.5"
-                                            aria-hidden="true"
-                                        />
-                                        Drive this route
-                                    </>
-                                )}
+                                Stop
                             </Button>
-                        )}
-                        {mode === "distance" && routeDistanceKm > 0 && (
+                        ) : showBack ? (
                             <Button
                                 type="button"
-                                size="sm"
-                                variant="outline"
-                                className="bg-background/90 shadow-md"
-                                disabled={!canSpin}
-                                title={
-                                    !ringLocation
-                                        ? "Set your location first"
-                                        : nearbyPlaces?.length
-                                          ? undefined
-                                          : "No places to choose from yet"
-                                }
-                                onClick={spinRing}
-                            >
-                                Somewhere this far
-                            </Button>
-                        )}
-                        {showBack && (
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="bg-background/90 shadow-md"
+                                className="h-10 md:h-8 shadow-md"
                                 onClick={backToRoute}
                             >
                                 Back to route
                             </Button>
+                        ) : (
+                            <>
+                                {canTravel && (
+                                    <Button
+                                        type="button"
+                                        className="h-10 md:h-8 shadow-md"
+                                        onClick={startTravel}
+                                    >
+                                        {travelMode === "walking" ? (
+                                            <>
+                                                <Footprints
+                                                    className="h-3.5 w-3.5"
+                                                    aria-hidden="true"
+                                                />
+                                                Walk this route
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Car
+                                                    className="h-3.5 w-3.5"
+                                                    aria-hidden="true"
+                                                />
+                                                Drive this route
+                                            </>
+                                        )}
+                                    </Button>
+                                )}
+                                {canSpin && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        className="h-10 md:h-8 bg-background/90 shadow-md"
+                                        onClick={spinRing}
+                                    >
+                                        Somewhere this far
+                                    </Button>
+                                )}
+                            </>
                         )}
                     </div>
                     <MapOverlay
