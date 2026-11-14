@@ -805,7 +805,7 @@ export function RouteMap({
                                     className="pointer-events-none"
                                 >
                                     <MarkerContent className="pointer-events-none cursor-default">
-                                        <span className="flex items-center gap-2 rounded-full bg-background/90 px-2.5 py-1 text-xs font-semibold text-foreground shadow-md">
+                                        <span className="flex items-center gap-2 rounded-full bg-background/90 px-2.5 py-1 text-xs font-semibold text-foreground shadow-md backdrop-blur-md">
                                             <span
                                                 className="h-2 w-2 rounded-full bg-map-accent"
                                                 aria-hidden="true"

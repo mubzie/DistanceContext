@@ -38,7 +38,7 @@ export function AnchorLadder({
                             onClick={() =>
                                 onFocusFrame?.(selected ? null : frame)
                             }
-                            className="flex w-full min-h-11 items-center gap-3 rounded-lg bg-muted px-4 py-3 text-left outline-none transition focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:ring-2 aria-pressed:ring-foreground/40"
+                            className="flex w-full min-h-11 items-center gap-3 rounded-lg bg-muted px-4 py-3 text-left outline-none transition-colors hover:bg-muted-foreground/10 focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:ring-2 aria-pressed:ring-foreground/40"
                         >
                             <Badge variant="secondary" className="tabular-nums">
                                 {frame.ladder}
