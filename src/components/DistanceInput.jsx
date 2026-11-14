@@ -37,6 +37,7 @@ import {
 } from "./ui/combobox";
 import { AnchorLadder } from "./AnchorLadder";
 import { iconActionClasses, textActionClasses } from "../lib/actionStyles";
+import { formatAccuracy, WARN_ACCURACY_M } from "../utils/location";
 
 const MIN_PLACES = 2;
 
@@ -86,6 +87,7 @@ export function DistanceInput({
     locationLoading,
     locationError,
     hasLocation,
+    locationUsable,
     locationSource,
     accuracyMeters,
     requestLocation,
@@ -177,6 +179,47 @@ export function DistanceInput({
             );
         }
 
+        if (locationSource === "gps" && !locationUsable) {
+            const formattedAcc = formatAccuracy(accuracyMeters);
+            const warningCopy =
+                accuracyMeters != null
+                    ? `Your browser only knows your location to within ${formattedAcc.replace(/^±/, "")}. Enable precise location or set it manually.`
+                    : "Your browser only has an approximate location. Enable precise location or set it manually.";
+
+            return (
+                <div className="flex w-full flex-col gap-1.5 text-sm text-muted-foreground">
+                    <div className="flex items-center gap-2">
+                        <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>Approximate location</span>
+                        {accuracyMeters != null && (
+                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                {formattedAcc}
+                            </span>
+                        )}
+                    </div>
+                    <p className="text-xs leading-5 text-muted-foreground">
+                        {warningCopy}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <button
+                            type="button"
+                            onClick={requestLocation}
+                            className={textActionClasses}
+                        >
+                            Retry
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setShowLocationSearch(true)}
+                            className={textActionClasses}
+                        >
+                            Set manually
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+
         if (locationError) {
             return (
                 <div className="flex w-full items-center justify-between gap-2 text-sm text-muted-foreground">
@@ -205,31 +248,42 @@ export function DistanceInput({
         }
 
         return (
-            <div className="flex w-full items-center justify-between gap-2 text-sm text-muted-foreground">
-                <div className="flex min-w-0 items-center gap-2">
-                    <MapPin className="h-4 w-4 shrink-0" />
+            <div className="flex w-full flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span className="truncate">{locationName}</span>
                     {locationSource === "manual" ? (
                         <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                             Manual
                         </span>
-                    ) : accuracyMeters != null && accuracyMeters > 1500 ? (
-                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                            Approx. GPS
-                        </span>
-                    ) : (
+                    ) : accuracyMeters == null || accuracyMeters <= WARN_ACCURACY_M ? (
                         <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                             GPS
                         </span>
+                    ) : (
+                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                            {formatAccuracy(accuracyMeters)}
+                        </span>
                     )}
                 </div>
-                <button
-                    type="button"
-                    onClick={() => setShowLocationSearch(true)}
-                    className={textActionClasses}
-                >
-                    Change
-                </button>
+                <div className="flex shrink-0 flex-wrap items-center gap-3">
+                    <button
+                        type="button"
+                        onClick={requestLocation}
+                        aria-label="Refresh location"
+                        className={textActionClasses}
+                    >
+                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                        Refresh
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setShowLocationSearch(true)}
+                        className={textActionClasses}
+                    >
+                        Change
+                    </button>
+                </div>
             </div>
         );
     };

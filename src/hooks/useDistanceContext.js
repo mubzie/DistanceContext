@@ -18,6 +18,7 @@ import {
     forwardGeocode,
     locationViewbox,
 } from "../utils/geocode";
+import { isUsableLocation } from "../utils/location";
 
 const speedByMode = {
     walking: 5,
@@ -64,10 +65,12 @@ export function useDistanceContext() {
     } = useGeolocation();
 
     // No implicit default location: context only exists once a confirmed GPS
-    // fix or a manual location exists. The map keeps its own display-only
-    // fallback center, but nearby places and context never assume Lagos.
-    const hasLocation = Boolean(geoLocation);
-    const activeLocation = geoLocation ?? null;
+    // fix or a manual location exists. Unusable fixes (accuracy > 2 km) are
+    // gated out so a coarse network guess never produces a false map pin,
+    // false places fetch, or incorrect regional context.
+    const locationUsable = isUsableLocation(geoLocation);
+    const activeLocation = locationUsable ? geoLocation : null;
+    const hasLocation = Boolean(activeLocation);
 
     const {
         places: remotePlaces,
@@ -104,6 +107,7 @@ export function useDistanceContext() {
         hasLocation && !placesFallback ? remotePlacesError : null;
 
     const [locationName, setLocationName] = useState("");
+    const [locationRegion, setLocationRegion] = useState(null);
     const [locationQuery, setLocationQuery] = useState("");
     const [locationSearchLoading, setLocationSearchLoading] = useState(false);
     const [locationSearchError, setLocationSearchError] = useState(null);
@@ -142,19 +146,49 @@ export function useDistanceContext() {
         );
     }, [travelMode, distanceUnit]);
 
+    const prevSourceRef = useRef(locationSource);
     useEffect(() => {
         if (!activeLocation) {
             setLocationName("");
+            setLocationRegion(null);
             return;
         }
-        reverseGeocode(activeLocation.lat, activeLocation.lng)
-            .then((result) => setLocationName(result.name))
-            .catch(() =>
-                setLocationName(
-                    `${activeLocation.lat.toFixed(2)}°N, ${activeLocation.lng.toFixed(2)}°E`,
-                ),
-            );
-    }, [activeLocation?.lat, activeLocation?.lng]);
+
+        if (locationSource === "manual") {
+            prevSourceRef.current = "manual";
+            return;
+        }
+
+        if (prevSourceRef.current !== locationSource) {
+            prevSourceRef.current = locationSource;
+            setLocationRegion(null);
+        }
+
+        const controller = new AbortController();
+
+        reverseGeocode(activeLocation.lat, activeLocation.lng, {
+            signal: controller.signal,
+        })
+            .then((result) => {
+                if (controller.signal.aborted) return;
+                setLocationName(result.name);
+                setLocationRegion({
+                    state: result.state ?? null,
+                    stateCode: result.stateCode ?? null,
+                });
+            })
+            .catch(() => {
+                if (controller.signal.aborted) return;
+                const latStr = `${Math.abs(activeLocation.lat).toFixed(2)}°${activeLocation.lat >= 0 ? "N" : "S"}`;
+                const lngStr = `${Math.abs(activeLocation.lng).toFixed(2)}°${activeLocation.lng >= 0 ? "E" : "W"}`;
+                setLocationName(`${latStr}, ${lngStr}`);
+                setLocationRegion(null);
+            });
+
+        return () => {
+            controller.abort();
+        };
+    }, [activeLocation?.lat, activeLocation?.lng, locationSource]);
 
     useEffect(() => {
         setCustomStart("");
@@ -167,13 +201,18 @@ export function useDistanceContext() {
             setLocationSearchLoading(true);
             setLocationSearchError(null);
             try {
+                const searchAnchor = geoLocation ?? activeLocation;
                 const result = await forwardGeocode(query, {
-                    viewbox: activeLocation
-                        ? locationViewbox(activeLocation.lat, activeLocation.lng)
+                    viewbox: searchAnchor
+                        ? locationViewbox(searchAnchor.lat, searchAnchor.lng)
                         : undefined,
                 });
                 setManualLocation(result.lat, result.lng);
                 setLocationName(result.name);
+                setLocationRegion({
+                    state: result.state ?? null,
+                    stateCode: result.stateCode ?? null,
+                });
                 setLocationQuery("");
                 return true;
             } catch (err) {
@@ -186,7 +225,7 @@ export function useDistanceContext() {
                 setLocationSearchLoading(false);
             }
         },
-        [activeLocation?.lat, activeLocation?.lng, setManualLocation],
+        [activeLocation, geoLocation, setManualLocation],
     );
 
     const placePairs = useMemo(() => {
@@ -510,9 +549,11 @@ export function useDistanceContext() {
         routeTooFar,
         maxRouteKm: MAX_ROUTE_KM,
 
-        userLocation: geoLocation,
+        userLocation: activeLocation,
         activeLocation,
         hasLocation,
+        locationUsable,
+        locationRegion,
         locationSource,
         accuracyMeters,
         requestLocation,
