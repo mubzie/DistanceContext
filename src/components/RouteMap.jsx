@@ -52,6 +52,9 @@ const RING_LINE_PAINT = {
     "line-opacity": 0.4,
     "line-dasharray": [4, 8],
 };
+// Stable empty data for layers that stay mounted without anything to draw
+// (the ring), so their mount order is fixed and no stale feature survives.
+const EMPTY_FEATURE_COLLECTION = { type: "FeatureCollection", features: [] };
 
 function prefersReducedMotion() {
     return (
@@ -189,6 +192,7 @@ export function RouteMap({
     const [travelRunning, setTravelRunning] = useState(false);
     const [travelStarting, setTravelStarting] = useState(false);
     const [travelFollow, setTravelFollow] = useState(false);
+    const [refitNonce, setRefitNonce] = useState(0);
     const followRef = useRef(false);
     const travelRef = useRef(null);
     const animRef = useRef(null);
@@ -315,10 +319,21 @@ export function RouteMap({
         Math.max(0, (animProgress - 0.75) / 0.25),
     );
 
-    const showRing = mode === "distance" && routeDistanceKm > 0 && ringLocation;
-    const ringData = showRing
-        ? circleGeoJSON(ringLocation.lat, ringLocation.lng, routeDistanceKm)
-        : null;
+    const showRing =
+        mode === "distance" && routeDistanceKm > 0 && Boolean(ringLocation);
+    // Memoised so the per-frame travel renders don't hand MapGeoJSON a new
+    // object and re-upload the ring on every animation frame.
+    const ringData = useMemo(
+        () =>
+            showRing
+                ? circleGeoJSON(
+                      ringLocation.lat,
+                      ringLocation.lng,
+                      routeDistanceKm,
+                  )
+                : null,
+        [showRing, ringLocation?.lat, ringLocation?.lng, routeDistanceKm],
+    );
 
     const pairKey = route
         ? `${mode}|${route.start}|${route.end}|${routeDistanceKm}`
@@ -329,6 +344,7 @@ export function RouteMap({
     const focusedId = focusedFrame?.anchor?.id ?? null;
 
     useEffect(() => {
+        const wasStarting = Boolean(startingCleanupRef.current);
         if (startingCleanupRef.current) {
             startingCleanupRef.current();
             startingCleanupRef.current = null;
@@ -340,6 +356,7 @@ export function RouteMap({
         setTravelProgress(null);
         setTravelFollow(false);
         followRef.current = false;
+        if (wasStarting) setRefitNonce((count) => count + 1);
     }, [pairKey]);
 
     useEffect(() => {
@@ -429,6 +446,17 @@ export function RouteMap({
     );
 
     const travelLength = useMemo(() => polylineLengthKm(routeLine), [routeLine]);
+    // The final comparison dot only helps when the copies stop short of the
+    // destination; at the route end the destination pin already marks it.
+    const tiledKm = useMemo(
+        () => tiles.reduce((sum, piece) => sum + piece.lengthKm, 0),
+        [tiles],
+    );
+    const tilesReachEnd = travelLength > 0 && tiledKm >= travelLength - 0.05;
+    const lastTile = tiles[tiles.length - 1];
+    const tileEndCoord = lastTile
+        ? lastTile.coordinates[lastTile.coordinates.length - 1]
+        : null;
     const lookAheadKm = useMemo(
         () => Math.min(0.12, Math.max(0.04, travelLength * 0.08)),
         [travelLength],
@@ -500,6 +528,9 @@ export function RouteMap({
     }, []);
 
     const stopTravel = useCallback(() => {
+        // Cancelling the lead-in stops the camera mid-move; ask FitRouteBounds
+        // to restore the route framing instead of leaving an intermediate zoom.
+        const wasStarting = Boolean(startingCleanupRef.current);
         if (startingCleanupRef.current) {
             startingCleanupRef.current();
             startingCleanupRef.current = null;
@@ -510,6 +541,7 @@ export function RouteMap({
         setTravelFollow(false);
         followRef.current = false;
         setCamera("route");
+        if (wasStarting) setRefitNonce((count) => count + 1);
     }, []);
 
     const startTravel = useCallback(() => {
@@ -651,6 +683,7 @@ export function RouteMap({
                             <FitRouteBounds
                                 route={route}
                                 actualRouteCoords={actualRouteCoords}
+                                nonce={refitNonce}
                             />
                         )}
                         {camera === "landmark" && landmarkCoords.length === 2 && (
@@ -683,6 +716,14 @@ export function RouteMap({
                         {camera === "travel" && (
                             <CancelFollowOnDrag onDrag={releaseFollow} />
                         )}
+                        {/* The ring is mounted with the base layers, before the
+                            route, so its fill sits under the road instead of on
+                            top of it. Empty data draws nothing. */}
+                        <MapGeoJSON
+                            data={ringData ?? EMPTY_FEATURE_COLLECTION}
+                            fillPaint={RING_FILL_PAINT}
+                            linePaint={RING_LINE_PAINT}
+                        />
                         {/* This mounts before the route layers below so the road stays
                             on top where the two overlap. It is always mounted for the
                             same reason the route layers are: MapLibre appends layers
@@ -737,26 +778,21 @@ export function RouteMap({
                                         </MarkerContent>
                                     </MapMarker>
                                 ))}
-                                {(() => {
-                                    const lastPiece = tiles[tiles.length - 1];
-                                    const endCoord =
-                                        lastPiece.coordinates[lastPiece.coordinates.length - 1];
-                                    return (
-                                        <MapMarker
-                                            key="tile-boundary-end"
-                                            longitude={endCoord[0]}
-                                            latitude={endCoord[1]}
-                                            className="pointer-events-none"
-                                        >
-                                            <MarkerContent aria-hidden="true" className="pointer-events-none">
-                                                <div
-                                                    className="h-1.5 w-1.5 rounded-full ring-1 ring-white"
-                                                    style={{ backgroundColor: LANDMARK_COLOR }}
-                                                />
-                                            </MarkerContent>
-                                        </MapMarker>
-                                    );
-                                })()}
+                                {!tilesReachEnd && tileEndCoord && (
+                                    <MapMarker
+                                        key="tile-boundary-end"
+                                        longitude={tileEndCoord[0]}
+                                        latitude={tileEndCoord[1]}
+                                        className="pointer-events-none"
+                                    >
+                                        <MarkerContent aria-hidden="true" className="pointer-events-none">
+                                            <div
+                                                className="h-1.5 w-1.5 rounded-full ring-1 ring-white"
+                                                style={{ backgroundColor: LANDMARK_COLOR }}
+                                            />
+                                        </MarkerContent>
+                                    </MapMarker>
+                                )}
                             </>
                         )}
                         {showLandmark && (
@@ -924,13 +960,6 @@ export function RouteMap({
                                     <MarkerPopup>You are here</MarkerPopup>
                                 </MapMarker>
                         )}
-                        {ringData && (
-                            <MapGeoJSON
-                                data={ringData}
-                                fillPaint={RING_FILL_PAINT}
-                                linePaint={RING_LINE_PAINT}
-                            />
-                        )}
                         <MapControls
                             showZoom
                             showCompass={false}
@@ -1041,7 +1070,7 @@ export function RouteMap({
     );
 }
 
-function FitRouteBounds({ route, actualRouteCoords }) {
+function FitRouteBounds({ route, actualRouteCoords, nonce = 0 }) {
     const { map, isLoaded } = useMap();
 
     const fitKey =
@@ -1097,7 +1126,9 @@ function FitRouteBounds({ route, actualRouteCoords }) {
                 duration: reduceMotion ? 0 : 1000,
             });
         }
-    }, [map, isLoaded, fitKey]);
+        // nonce lets a cancelled trip lead-in restore the route framing
+        // without remounting this component.
+    }, [map, isLoaded, fitKey, nonce]);
 
     return null;
 }
