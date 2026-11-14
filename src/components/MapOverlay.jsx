@@ -2,6 +2,7 @@ import { Footprints, Car } from "lucide-react";
 import {
     formatNumber,
     formatTime,
+    formatTimeShort,
     distanceInUnit,
     distancePrecision,
 } from "../utils/format";
@@ -10,8 +11,8 @@ import {
 // would show "1 minute" before anything has moved.
 function formatCountedTime(minutes) {
     const rounded = Math.max(0, Math.round(minutes));
-    if (rounded < 1) return "0 minutes";
-    return formatTime(rounded);
+    // formatTimeShort floors at one minute; the traveler needs a real zero.
+    return rounded < 1 ? "0 min" : formatTimeShort(rounded);
 }
 
 export function MapOverlay({
@@ -31,10 +32,12 @@ export function MapOverlay({
         distancePrecision(distanceKm),
     );
     const unit = distanceUnit;
+    const isCounting = minutesOverride != null;
     const displayTime =
-        minutesOverride == null
+        !isCounting
             ? formatTime(estimatedMinutes)
             : formatCountedTime(minutesOverride);
+    const timeLabel = isCounting ? "elapsed" : "time";
 
     return (
         <div className="absolute bottom-3 left-3 md:bottom-6 md:left-6 z-10 pointer-events-none">
@@ -58,12 +61,12 @@ export function MapOverlay({
                             {unit}
                         </span>
                     </div>
-                    <div className="flex flex-col">
+                    <div className="flex flex-col min-w-[6.5rem]">
                         <span className="text-lg md:text-xl font-semibold leading-none tracking-tight tabular-nums">
                             {displayTime}
                         </span>
                         <span className="mt-1 text-[10px] md:text-xs uppercase tracking-wider opacity-70">
-                            time
+                            {timeLabel}
                         </span>
                     </div>
                 </div>
