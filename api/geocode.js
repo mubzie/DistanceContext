@@ -29,11 +29,12 @@ function upstreamUrl(mode, query) {
 
     url.searchParams.set("format", "jsonv2");
     url.searchParams.set("accept-language", "en");
+    url.searchParams.set("addressdetails", "1");
 
     if (mode === "reverse") {
         url.searchParams.set("lat", query.lat);
         url.searchParams.set("lon", query.lon);
-        url.searchParams.set("zoom", "10");
+        url.searchParams.set("zoom", "14");
     } else {
         url.searchParams.set("q", query.q);
         url.searchParams.set("limit", "5");

@@ -1,4 +1,5 @@
 import { findKnownLocation } from "../data/knownLocations";
+import { pickLocationLabel, regionFromAddress } from "./location";
 
 const GEOCODE_ENDPOINT = "/api/geocode";
 const REQUEST_TIMEOUT_MS = 10000;
@@ -77,23 +78,34 @@ async function requestGeocoder(url, signal) {
     }
 }
 
-export async function reverseGeocode(lat, lng) {
+export async function reverseGeocode(lat, lng, options = {}) {
+    const signal =
+        options?.signal ??
+        (options instanceof AbortSignal ? options : undefined);
     const url = new URL(GEOCODE_ENDPOINT, window.location.origin);
     url.searchParams.set("mode", "reverse");
     url.searchParams.set("lat", lat);
     url.searchParams.set("lon", lng);
-    const data = await requestGeocoder(url, undefined);
+    const data = await requestGeocoder(url, signal);
     const parsedLat = Number(data?.lat);
     const parsedLng = Number(data?.lon);
     if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
         throw new GeocodeError("Could not determine location name.", "INVALID_RESPONSE");
     }
+    const region = regionFromAddress(data?.address);
+    const latStr = `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"}`;
+    const lngStr = `${Math.abs(lng).toFixed(2)}°${lng >= 0 ? "E" : "W"}`;
+    const fallbackCoordName = `${latStr}, ${lngStr}`;
+    const pickedLabel = pickLocationLabel({
+        address: data?.address,
+        displayName: data?.display_name,
+    });
     return {
-        name:
-            data.display_name?.split(",")[0]?.trim() ||
-            `${lat.toFixed(2)}, ${lng.toFixed(2)}`,
+        name: pickedLabel || fallbackCoordName,
         lat: parsedLat,
         lng: parsedLng,
+        state: region.state,
+        stateCode: region.stateCode,
     };
 }
 
@@ -134,13 +146,22 @@ export async function geocodeCandidates(query, options = {}) {
     }
 
     const candidates = data
-        .map((r) => ({
-            name: r.display_name?.split(",")[0]?.trim() || r.name,
-            lat: Number(r.lat),
-            lng: Number(r.lon),
-            importance: r.importance ?? 0,
-            displayName: r.display_name,
-        }))
+        .map((r) => {
+            const region = regionFromAddress(r.address);
+            const label = pickLocationLabel({
+                address: r.address,
+                displayName: r.display_name,
+            });
+            return {
+                name: label || r.display_name?.split(",")[0]?.trim() || r.name,
+                lat: Number(r.lat),
+                lng: Number(r.lon),
+                importance: r.importance ?? 0,
+                displayName: r.display_name,
+                state: region.state,
+                stateCode: region.stateCode,
+            };
+        })
         .filter((candidate) =>
             Number.isFinite(candidate.lat) && Number.isFinite(candidate.lng),
         );

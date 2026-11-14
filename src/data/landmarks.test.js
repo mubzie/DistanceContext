@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LANDMARKS_WITH_SPAN, landmarkFrames } from "./landmarks";
+import { findKnownLocation } from "./knownLocations";
 import { haversineDistanceKm } from "../utils/distance";
 import { framePhrase } from "../utils/anchor";
 
@@ -88,5 +89,14 @@ describe("landmarkFrames", () => {
       excludeIds: ["lm_third_mainland"],
     });
     expect(frames.every((f) => f.anchor.id !== "lm_third_mainland")).toBe(true);
+  });
+});
+
+describe("knownLocations", () => {
+  it("resolves Lagos with NG-LA state code and Lagos State name", () => {
+    const loc = findKnownLocation("Lagos");
+    expect(loc).toBeTruthy();
+    expect(loc.state).toBe("Lagos State");
+    expect(loc.stateCode).toBe("NG-LA");
   });
 });

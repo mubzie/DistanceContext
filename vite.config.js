@@ -23,6 +23,7 @@ function geocodeDevProxy() {
 
           upstream.searchParams.set("format", "jsonv2");
           upstream.searchParams.set("accept-language", "en");
+          upstream.searchParams.set("addressdetails", "1");
           if (mode === "reverse") {
             upstream.searchParams.set(
               "lat",
@@ -32,7 +33,7 @@ function geocodeDevProxy() {
               "lon",
               requestUrl.searchParams.get("lon") || "",
             );
-            upstream.searchParams.set("zoom", "10");
+            upstream.searchParams.set("zoom", "14");
           } else {
             upstream.searchParams.set(
               "q",

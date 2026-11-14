@@ -6,6 +6,8 @@ const KNOWN_LOCATIONS = [
         lng: 3.3792,
         importance: 1,
         displayName: "Lagos, Nigeria",
+        state: "Lagos State",
+        stateCode: "NG-LA",
     },
 ];
 
@@ -30,5 +32,7 @@ export function findKnownLocation(query) {
         lng: location.lng,
         importance: location.importance,
         displayName: location.displayName,
+        state: location.state ?? null,
+        stateCode: location.stateCode ?? null,
     };
 }
