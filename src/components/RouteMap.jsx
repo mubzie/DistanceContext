@@ -517,6 +517,7 @@ export function RouteMap({
                                     location={ringLocation}
                                     radiusKm={routeDistanceKm}
                                     delay={camera === "ring" ? 0 : 350}
+                                    include={camera === "ring" ? ringPick?.place : null}
                                 />
                             )}
                         {camera === "travel" && travelFollow && travelerPoint && (
@@ -917,7 +918,7 @@ function FitRouteBounds({ route, actualRouteCoords }) {
 // ring around the active location so the map still responds to input. Once a
 // route exists, FitRouteBounds owns the viewport. Debounced so fast typing
 // ("25" as "2" then "5") doesn't fire a fit per keystroke.
-function FitDistanceRing({ location, radiusKm, delay = 350 }) {
+function FitDistanceRing({ location, radiusKm, delay = 350, include = null }) {
     const { map, isLoaded } = useMap();
 
     useEffect(() => {
@@ -935,13 +936,22 @@ function FitDistanceRing({ location, radiusKm, delay = 350 }) {
             const dLat = radiusKm / 111.32;
             const dLng =
                 radiusKm / (111.32 * Math.cos((lat * Math.PI) / 180));
+            const sw = [lng - dLng, lat - dLat];
+            const ne = [lng + dLng, lat + dLat];
+            if (include) {
+                const incLng = Number(include.lng);
+                const incLat = Number(include.lat);
+                if (Number.isFinite(incLng) && Number.isFinite(incLat)) {
+                    sw[0] = Math.min(sw[0], incLng);
+                    sw[1] = Math.min(sw[1], incLat);
+                    ne[0] = Math.max(ne[0], incLng);
+                    ne[1] = Math.max(ne[1], incLat);
+                }
+            }
             map.fitBounds(
-                [
-                    [lng - dLng, lat - dLat],
-                    [lng + dLng, lat + dLat],
-                ],
+                [sw, ne],
                 {
-                    padding: 48,
+                    padding: 56,
                     maxZoom: 13,
                     animate: !reduceMotion,
                     duration: reduceMotion ? 0 : 600,
@@ -950,7 +960,7 @@ function FitDistanceRing({ location, radiusKm, delay = 350 }) {
         }, delay);
 
         return () => clearTimeout(timer);
-    }, [map, isLoaded, location?.lat, location?.lng, radiusKm, delay]);
+    }, [map, isLoaded, location?.lat, location?.lng, radiusKm, delay, include?.lat, include?.lng]);
 
     return null;
 }
