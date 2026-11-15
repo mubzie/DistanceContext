@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGeolocation } from "./useGeolocation";
 import { useNearbyPlaces } from "./useNearbyPlaces";
+import { useSouthWestPlaces } from "./useSouthWestPlaces";
 import { useGeocodedPlace } from "./useGeocodedPlace";
 import { useAnchors } from "./useAnchors";
 import {
@@ -80,16 +81,17 @@ export function useDistanceContext() {
 
     const {
         places: remotePlaces,
-        loading: placesLoading,
+        loading: remotePlacesLoading,
         error: remotePlacesError,
         retry: retryPlaces,
     } = useNearbyPlaces(activeLocation);
 
-    // Live places win; when they're missing or stale-failed inside Lagos State,
-    // the curated index keeps distance mode (pairs, suggestions, autocomplete)
-    // working instead of going silently blank. Only applies if confirmed to be
-    // in Lagos State (NG-LA) and within the 50 km radius.
-    const useCuratedFallback = useMemo(() => {
+    const { places: staticPlaces, loading: staticPlacesLoading } =
+        useSouthWestPlaces(activeLocation, locationRegion?.stateCode);
+
+    // Curated Lagos places and landmarks only apply when the user is confirmed
+    // to be in Lagos State (NG-LA) and within 50 km of central Lagos.
+    const useLagosCurated = useMemo(() => {
         if (!activeLocation) return false;
         const distanceKm = haversineDistanceKm(
             [activeLocation.lat, activeLocation.lng],
@@ -103,18 +105,28 @@ export function useDistanceContext() {
     }, [activeLocation, locationRegion]);
 
     const nearbyPlaces = useMemo(() => {
-        if (!activeLocation || !useCuratedFallback) return remotePlaces ?? [];
-        return mergePlaceLists(remotePlaces ?? [], LAGOS_PLACES);
-    }, [activeLocation, remotePlaces, useCuratedFallback]);
+        if (!activeLocation) return [];
+        return mergePlaceLists(
+            remotePlaces ?? [],
+            staticPlaces,
+            useLagosCurated ? LAGOS_PLACES : [],
+        );
+    }, [activeLocation, remotePlaces, staticPlaces, useLagosCurated]);
 
-    // When the curated index is standing in, the API failure is downgraded to
-    // a notice (context still works) instead of a blocking error. Without a
-    // confirmed location there is no places error at all — the UI shows its
-    // own location-required state.
+    // Live places win; when they fail or time out in the six South-West states,
+    // the static regional dataset (or curated Lagos index inside Lagos) fills in
+    // so distance mode (pairs, suggestions, autocomplete) keeps working instead
+    // of blocking the user with an error. Outside the six states without static
+    // data, the live error is preserved.
+    const hasFallbackPlaces =
+        (staticPlaces && staticPlaces.length > 0) || useLagosCurated;
     const placesFallback =
-        hasLocation && useCuratedFallback && Boolean(remotePlacesError);
+        hasLocation && hasFallbackPlaces && Boolean(remotePlacesError);
     const placesError =
         hasLocation && !placesFallback ? remotePlacesError : null;
+    const placesLoading =
+        remotePlacesLoading ||
+        (staticPlacesLoading && (!remotePlaces || remotePlaces.length === 0));
 
     const saved = loadPrefs();
 
@@ -261,7 +273,7 @@ export function useDistanceContext() {
     // Nominatim (biased toward the active location) so the boxes accept any
     // city or area. The curated index is only consulted when the user is in
     // its region (the Lagos fallback is active).
-    const curatedPlaces = useCuratedFallback ? LAGOS_PLACES : [];
+    const curatedPlaces = useLagosCurated ? LAGOS_PLACES : [];
     const {
         place: startPlace,
         loading: startPlaceLoading,
@@ -303,10 +315,9 @@ export function useDistanceContext() {
         if (!routeDistanceKm) return [];
         const frames = buildAnchorFrames(routeDistanceKm, anchors);
         // User anchors take precedence; landmarks only fill the remaining
-        // slots, and only inside the region the curated index covers (the same
-        // gate as curatedPlaces) so Lagos crossings are never presented as
-        // context for somewhere else.
-        if (!useCuratedFallback || frames.length >= DEFAULT_FRAME_LIMIT) {
+        // slots, and strictly inside Lagos State (NG-LA) so Lagos bridges
+        // and roads are never presented as context for Ogun or other states.
+        if (!useLagosCurated || frames.length >= DEFAULT_FRAME_LIMIT) {
             return frames;
         }
         return [
@@ -316,7 +327,7 @@ export function useDistanceContext() {
                 excludeIds: frames.map((frame) => frame.anchor.id),
             }),
         ];
-    }, [anchors, routeDistanceKm, useCuratedFallback]);
+    }, [anchors, routeDistanceKm, useLagosCurated]);
 
     const primaryAnchorFrame = anchorFrames[0] ?? null;
 

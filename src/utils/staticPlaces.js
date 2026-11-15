@@ -1,0 +1,65 @@
+import { haversineDistanceKm } from "./distance";
+
+export const SOUTH_WEST_STATE_CODES = [
+    "NG-LA",
+    "NG-OG",
+    "NG-OY",
+    "NG-OS",
+    "NG-ON",
+    "NG-EK",
+];
+
+const SOUTH_WEST_SET = new Set(SOUTH_WEST_STATE_CODES);
+
+/**
+ * Filter and sort static places within radius of a given location.
+ * When stateCode is provided and belongs to the South-West, restricts to that state;
+ * otherwise filters strictly by proximity to the South-West dataset.
+ */
+export function nearestStaticPlaces(
+    places,
+    location,
+    { stateCode = null, radiusKm = 50, limit = 30 } = {},
+) {
+    if (!Array.isArray(places) || !location) return [];
+    const lat = Number(location.lat);
+    const lng = Number(location.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return [];
+
+    if (stateCode && !SOUTH_WEST_SET.has(stateCode)) {
+        return [];
+    }
+
+    const hasStateFilter = Boolean(stateCode && SOUTH_WEST_SET.has(stateCode));
+
+    const candidates = [];
+    for (const place of places) {
+        if (
+            !place ||
+            !Number.isFinite(place.lat) ||
+            !Number.isFinite(place.lng)
+        ) {
+            continue;
+        }
+
+        if (hasStateFilter && place.stateCode !== stateCode) {
+            continue;
+        }
+
+        const distanceKm = haversineDistanceKm(
+            [lat, lng],
+            [place.lat, place.lng],
+        );
+
+        if (distanceKm <= radiusKm) {
+            candidates.push({
+                ...place,
+                distanceKm,
+            });
+        }
+    }
+
+    candidates.sort((a, b) => a.distanceKm - b.distanceKm);
+
+    return candidates.slice(0, limit);
+}
