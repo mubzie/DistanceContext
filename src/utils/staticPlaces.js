@@ -11,6 +11,10 @@ export const SOUTH_WEST_STATE_CODES = [
 
 const SOUTH_WEST_SET = new Set(SOUTH_WEST_STATE_CODES);
 
+export function isSouthWestState(code) {
+    return Boolean(code && SOUTH_WEST_SET.has(code));
+}
+
 /**
  * Filter and sort static places within radius of a given location.
  * When stateCode is provided and belongs to the South-West, restricts to that state;
