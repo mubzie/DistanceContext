@@ -326,15 +326,14 @@ export function DistanceInput({
 
         if (placesFallback) {
             return (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>
-                        Live nearby data unavailable &mdash; using built-in
-                        Lagos places.
+                        Live nearby search is unavailable. Showing saved places.
                     </span>
                     <button
                         type="button"
                         onClick={retryPlaces}
-                        className="inline-flex min-h-6 items-center gap-1 rounded-md underline underline-offset-2 transition outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                        className={textActionClasses}
                     >
                         <RefreshCw className="h-3 w-3" aria-hidden="true" />
                         Retry
@@ -344,20 +343,35 @@ export function DistanceInput({
         }
 
         if (placesError) {
+            const isBusy = /busy|429|rate\s*limit/i.test(placesError);
+            const errorCopy = isBusy
+                ? "Nearby search is busy. Try again in a moment or use By Route."
+                : "Nearby search is unavailable. Use By Route or retry.";
+
             return (
-                <div className="flex items-center gap-2 text-sm text-destructive">
-                    <span>
-                        {placesError ||
-                            "Nearby places are unavailable. You can still enter a distance or choose By Route."}
-                    </span>
-                    <button
-                        type="button"
-                        onClick={retryPlaces}
-                        className="inline-flex min-h-6 items-center gap-1 rounded-md underline underline-offset-2 transition outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-                    >
-                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                        Retry
-                    </button>
+                <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-destructive">
+                    <span>{errorCopy}</span>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setMode("route");
+                                setShowLocationSearch(false);
+                                setLocationInput("");
+                            }}
+                            className={textActionClasses}
+                        >
+                            Use By Route
+                        </button>
+                        <button
+                            type="button"
+                            onClick={retryPlaces}
+                            className={textActionClasses}
+                        >
+                            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                            Retry
+                        </button>
+                    </div>
                 </div>
             );
         }
