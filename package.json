@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
+    "build:places": "node scripts/build-southwest-places.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"
