@@ -64,6 +64,26 @@ describe("southWestPlaces dataset", () => {
         expect(ids.size).toBe(places.length);
     });
 
+    it("has unique display names within each state", () => {
+        const seen = new Map();
+        for (const place of places) {
+            const key = `${place.stateCode}|${place.name.toLowerCase()}`;
+            expect(
+                seen.has(key),
+                `Duplicate name in ${place.state}: ${place.name}`,
+            ).toBe(false);
+            seen.set(key, place.id);
+        }
+    });
+
+    it("uses the local Ogijo spelling, not the GeoNames primary Ogigo", () => {
+        const ogijo = places.find(
+            (p) => p.name === "Ogijo" && p.stateCode === "NG-OG",
+        );
+        expect(ogijo).toBeDefined();
+        expect(places.some((p) => p.name === "Ogigo")).toBe(false);
+    });
+
     it("has finite coordinates within South-West / Nigeria bounds", () => {
         for (const place of places) {
             expect(Number.isFinite(place.lat)).toBe(true);

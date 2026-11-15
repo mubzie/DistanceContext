@@ -42,6 +42,13 @@ const TYPE_RANK = {
     village: 1,
 };
 
+// GeoNames sometimes carries the local spelling only in `alternatenames`
+// (the Ogijo entry's primary name is "Ogigo" with "Ogigo,Ogijo" aliases).
+// Keep a small audited correction list rather than guessing from the alias set.
+const NAME_OVERRIDES = new Map([
+    ["NG-OG|ogigo", "Ogijo"],
+]);
+
 async function downloadIfMissing(url, destPath) {
     if (fs.existsSync(destPath)) {
         return;
@@ -145,7 +152,11 @@ async function processPlaces(ngFile, adminMap) {
         const lng = Number(rawLng.toFixed(4));
         const population = parseInt(popStr, 10) || 0;
         const trimmedName = name.trim();
-        const normName = trimmedName.toLowerCase();
+        const preferredName =
+            NAME_OVERRIDES.get(
+                `${stateInfo.stateCode}|${trimmedName.toLowerCase()}`,
+            ) ?? trimmedName;
+        const normName = preferredName.toLowerCase();
 
         const dedupeKey = `${normName}|${lat.toFixed(3)}|${lng.toFixed(3)}`;
         const existing = placesMap.get(dedupeKey);
@@ -161,7 +172,7 @@ async function processPlaces(ngFile, adminMap) {
 
         placesMap.set(dedupeKey, {
             id: String(id),
-            name: trimmedName,
+            name: preferredName,
             lat,
             lng,
             placeType,
@@ -171,7 +182,27 @@ async function processPlaces(ngFile, adminMap) {
         });
     }
 
-    const places = Array.from(placesMap.values());
+    // The app merges places by normalized name. Keep one row per name in each
+    // state so the static fallback cannot silently lose the nearest of two
+    // same-named villages.
+    const byStateName = new Map();
+    for (const place of placesMap.values()) {
+        const key = `${place.stateCode}|${place.name.toLowerCase()}`;
+        const existing = byStateName.get(key);
+        if (!existing) {
+            byStateName.set(key, place);
+            continue;
+        }
+        const existingRank = TYPE_RANK[existing.placeType] || 0;
+        const placeRank = TYPE_RANK[place.placeType] || 0;
+        if (
+            place.population > existing.population ||
+            (place.population === existing.population && placeRank > existingRank)
+        ) {
+            byStateName.set(key, place);
+        }
+    }
+    const places = Array.from(byStateName.values());
     places.sort((a, b) => {
         if (a.state !== b.state) return a.state.localeCompare(b.state);
         if (b.population !== a.population) return b.population - a.population;
