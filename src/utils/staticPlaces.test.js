@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+    findStaticPlace,
     isWithinSouthWestBounds,
     nearestStaticPlaces,
     SOUTH_WEST_STATE_CODES,
@@ -118,6 +119,13 @@ describe("nearestStaticPlaces", () => {
             "NG-ON",
             "NG-EK",
         ]);
+    });
+
+    it("finds an exact static settlement by name", () => {
+        const match = findStaticPlace(places, "  ogijo ");
+        expect(match?.name).toBe("Ogijo");
+        expect(match?.stateCode).toBe("NG-OG");
+        expect(findStaticPlace(places, "not-a-place")).toBe(null);
     });
 
     it("recognizes the South-West bounding box", () => {

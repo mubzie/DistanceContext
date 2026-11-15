@@ -78,7 +78,7 @@ The deployed geocoder proxy accepts an optional `NOMINATIM_CONTACT` environment 
 
 ## Project Status
 
-🟢 Functional, deployed, and actively developed. Build passes (`vite build`, ~13s, 1,976 modules) and the unit suite is green (`npm test`, 175 tests).
+🟢 Functional, deployed, and actively developed. Build passes (`vite build`, ~13s, 1,976 modules) and the unit suite is green (`npm test`, 179 tests).
 
 ### Known gaps
 

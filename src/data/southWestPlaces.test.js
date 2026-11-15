@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import places from "./southWestPlaces.json";
-import { nearestStaticPlaces, isSouthWestState } from "../utils/staticPlaces";
+import {
+    findStaticPlace,
+    nearestStaticPlaces,
+    isSouthWestState,
+} from "../utils/staticPlaces";
 import { shouldUseLagosFallback } from "../utils/location";
 import { haversineDistanceKm } from "../utils/distance";
 
@@ -74,6 +78,12 @@ describe("southWestPlaces dataset", () => {
             ).toBe(false);
             seen.set(key, place.id);
         }
+    });
+
+    it("resolves Ogijo by its exact static name", () => {
+        const match = findStaticPlace(places, "Ogijo");
+        expect(match?.name).toBe("Ogijo");
+        expect(match?.stateCode).toBe("NG-OG");
     });
 
     it("uses the local Ogijo spelling, not the GeoNames primary Ogigo", () => {

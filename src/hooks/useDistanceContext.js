@@ -12,7 +12,7 @@ import {
 import { landmarkFrames } from "../data/landmarks";
 import { haversineDistanceKm, toKilometers } from "../utils/distance";
 import { formatDistance, formatTime } from "../utils/format";
-import { mergePlaceLists } from "../utils/placeMatch";
+import { bestLocalMatch, mergePlaceLists } from "../utils/placeMatch";
 import { getPlacesStatus } from "../utils/placesStatus";
 import { LAGOS_PLACES } from "../data/lagosPlaces";
 import {
@@ -87,8 +87,11 @@ export function useDistanceContext() {
         retry: retryPlaces,
     } = useNearbyPlaces(activeLocation);
 
-    const { places: staticPlaces, loading: staticPlacesLoading } =
-        useSouthWestPlaces(activeLocation, locationRegion?.stateCode);
+    const {
+        places: staticPlaces,
+        loading: staticPlacesLoading,
+        findPlace: findStaticPlace,
+    } = useSouthWestPlaces(activeLocation, locationRegion?.stateCode);
 
     // Curated Lagos places and landmarks only apply when the user is confirmed
     // to be in Lagos State (NG-LA) and within 50 km of central Lagos.
@@ -212,24 +215,38 @@ export function useDistanceContext() {
 
     const handleLocationSearch = useCallback(
         async (query) => {
-            if (!query.trim()) return false;
+            const trimmed = query.trim();
+            if (!trimmed) return false;
             setLocationSearchLoading(true);
             setLocationSearchError(null);
             try {
+                const applyLocal = (place) => {
+                    setManualLocation(place.lat, place.lng);
+                    setLocationName(place.name);
+                    setLocationRegion({
+                        state: place.state ?? null,
+                        stateCode: place.stateCode ?? null,
+                    });
+                    setLocationQuery("");
+                    return true;
+                };
+
+                // Local settlements beat Nominatim POIs: "Ogijo" is a
+                // settlement in the static dataset, while Nominatim's top
+                // matches are Ogijo-named POIs addressed to Itamaga village.
+                const staticMatch = findStaticPlace(trimmed);
+                if (staticMatch) return applyLocal(staticMatch);
+
+                const localMatch = bestLocalMatch(trimmed, [nearbyPlaces]);
+                if (localMatch) return applyLocal(localMatch.place);
+
                 const searchAnchor = geoLocation ?? activeLocation;
-                const result = await forwardGeocode(query, {
+                const result = await forwardGeocode(trimmed, {
                     viewbox: searchAnchor
                         ? locationViewbox(searchAnchor.lat, searchAnchor.lng)
                         : undefined,
                 });
-                setManualLocation(result.lat, result.lng);
-                setLocationName(result.name);
-                setLocationRegion({
-                    state: result.state ?? null,
-                    stateCode: result.stateCode ?? null,
-                });
-                setLocationQuery("");
-                return true;
+                return applyLocal(result);
             } catch (err) {
                 setLocationSearchError(
                     err.message ||
@@ -240,7 +257,13 @@ export function useDistanceContext() {
                 setLocationSearchLoading(false);
             }
         },
-        [activeLocation, geoLocation, setManualLocation],
+        [
+            activeLocation,
+            geoLocation,
+            setManualLocation,
+            findStaticPlace,
+            nearbyPlaces,
+        ],
     );
 
     const placePairs = useMemo(() => {

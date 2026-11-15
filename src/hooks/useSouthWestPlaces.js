@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+    findStaticPlace,
     isSouthWestState,
     isWithinSouthWestBounds,
     nearestStaticPlaces,
@@ -88,5 +89,10 @@ export function useSouthWestPlaces(activeLocation, stateCode = null) {
         });
     }, [dataset, activeLocation?.lat, activeLocation?.lng, stateCode]);
 
-    return { places, loading, error };
+    const findPlace = useCallback(
+        (query) => findStaticPlace(dataset, query, activeLocation),
+        [dataset, activeLocation?.lat, activeLocation?.lng],
+    );
+
+    return { places, loading, error, findPlace };
 }

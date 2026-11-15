@@ -78,6 +78,12 @@ async function requestGeocoder(url, signal) {
     }
 }
 
+export function pickForwardLabel(result) {
+    const name = result?.name?.trim();
+    if (name) return name;
+    return result?.display_name?.split(",")[0]?.trim() || "";
+}
+
 export async function reverseGeocode(lat, lng, options = {}) {
     const signal =
         options?.signal ??
@@ -148,10 +154,12 @@ export async function geocodeCandidates(query, options = {}) {
     const candidates = data
         .map((r) => {
             const region = regionFromAddress(r.address);
-            const label = pickLocationLabel({
-                address: r.address,
-                displayName: r.display_name,
-            });
+            const label =
+                pickForwardLabel(r) ||
+                pickLocationLabel({
+                    address: r.address,
+                    displayName: r.display_name,
+                });
             return {
                 name: label || r.display_name?.split(",")[0]?.trim() || r.name,
                 lat: Number(r.lat),

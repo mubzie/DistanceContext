@@ -32,6 +32,44 @@ export function isWithinSouthWestBounds(lat, lng) {
 }
 
 /**
+ * Exact display-name lookup in the full static dataset, preferring the
+ * settlement nearest to the active location when a name occurs in more than
+ * one state. Used by the manual location search before Nominatim, so local
+ * settlement names (e.g. Ogijo) do not resolve to a nearby OSM POI whose
+ * address village has a different name (e.g. Itamaga).
+ */
+export function findStaticPlace(places, query, location = null) {
+    if (!Array.isArray(places) || typeof query !== "string") return null;
+    const normalized = query.trim().toLowerCase().replace(/\s+/g, " ");
+    if (!normalized) return null;
+
+    const matches = places.filter((place) => {
+        if (!place || typeof place.name !== "string") return false;
+        return (
+            place.name.trim().toLowerCase().replace(/\s+/g, " ") === normalized
+        );
+    });
+    if (!matches.length) return null;
+    if (matches.length === 1 || !location) return matches[0];
+
+    const lat = Number(location.lat);
+    const lng = Number(location.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return matches[0];
+
+    return matches.reduce((best, place) => {
+        const distance = haversineDistanceKm(
+            [lat, lng],
+            [place.lat, place.lng],
+        );
+        const bestDistance = haversineDistanceKm(
+            [lat, lng],
+            [best.lat, best.lng],
+        );
+        return distance < bestDistance ? place : best;
+    });
+}
+
+/**
  * Filter and sort static places within radius of a given location.
  * When stateCode is provided and belongs to the South-West, restricts to that state;
  * otherwise filters strictly by proximity to the South-West dataset.
