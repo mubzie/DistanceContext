@@ -150,7 +150,6 @@ export function useDistanceContext() {
         );
     }, [travelMode, distanceUnit]);
 
-    const prevSourceRef = useRef(locationSource);
     useEffect(() => {
         if (!activeLocation) {
             setLocationName("");
@@ -159,14 +158,15 @@ export function useDistanceContext() {
         }
 
         if (locationSource === "manual") {
-            prevSourceRef.current = "manual";
             return;
         }
 
-        if (prevSourceRef.current !== locationSource) {
-            prevSourceRef.current = locationSource;
-            setLocationRegion(null);
-        }
+        // A new coordinate invalidates the previous area and region. Clear
+        // them before the request so the curated Lagos fallback stays off
+        // until the new region resolves; otherwise a previous Lagos name or
+        // region can linger over a new Ogun fix for the geocode timeout.
+        setLocationName("");
+        setLocationRegion(null);
 
         const controller = new AbortController();
 

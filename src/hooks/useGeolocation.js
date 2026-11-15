@@ -37,7 +37,10 @@ export function useGeolocation() {
     const settleTimerRef = useRef(null);
     const lastFixAtRef = useRef(null);
 
-    const stopWatch = useCallback(() => {
+    const locationRef = useRef(null);
+    locationRef.current = location;
+
+    const clearWatch = useCallback(() => {
         if (watchRef.current != null) {
             if (
                 typeof navigator !== "undefined" &&
@@ -52,8 +55,12 @@ export function useGeolocation() {
             clearTimeout(settleTimerRef.current);
             settleTimerRef.current = null;
         }
-        setRefining(false);
     }, []);
+
+    const stopWatch = useCallback(() => {
+        clearWatch();
+        setRefining(false);
+    }, [clearWatch]);
 
     const requestLocation = useCallback(() => {
         stopWatch();
@@ -92,8 +99,11 @@ export function useGeolocation() {
 
         const onPosition = (position) => {
             const accuracy = position.coords.accuracy ?? null;
-            // Treat omitted accuracy as high precision so it is stored
-            const accuracyValue = accuracy != null ? accuracy : 0;
+            // Unknown accuracy is not "best": rank it as unknown so a later
+            // numeric fix can replace it, while isUsableLocation still accepts
+            // the fix.
+            const accuracyValue =
+                accuracy != null ? accuracy : Number.POSITIVE_INFINITY;
 
             if (!gotAnyFix || accuracyValue < bestAccuracy) {
                 gotAnyFix = true;
@@ -105,6 +115,7 @@ export function useGeolocation() {
                     accuracyMeters: accuracy,
                     source: "gps",
                 });
+                setError(null);
                 setStatus("ready");
             }
 
@@ -117,14 +128,15 @@ export function useGeolocation() {
             if (gotAnyFix) return;
             stopWatch();
             setError(locationErrorMessage(err));
-            setStatus("error");
+            // A failed refresh must not hide a location we already have.
+            setStatus(locationRef.current ? "ready" : "error");
         };
 
         settleTimerRef.current = setTimeout(() => {
             stopWatch();
             if (!gotAnyFix) {
                 setError(locationErrorMessage({ code: POSITION_TIMEOUT_CODE }));
-                setStatus("error");
+                setStatus(locationRef.current ? "ready" : "error");
             }
         }, LOCATION_SETTLE_MS);
 
@@ -158,9 +170,9 @@ export function useGeolocation() {
     useEffect(() => {
         requestLocation();
         return () => {
-            stopWatch();
+            clearWatch();
         };
-    }, [requestLocation, stopWatch]);
+    }, [requestLocation, clearWatch]);
 
     // Refresh stale GPS location when returning to the tab
     useEffect(() => {

@@ -220,7 +220,7 @@ export function DistanceInput({
             );
         }
 
-        if (locationError) {
+        if (locationError && !hasLocation) {
             return (
                 <div className="flex w-full items-center justify-between gap-2 text-sm text-muted-foreground">
                     <div className="flex items-center gap-2">
@@ -251,7 +251,7 @@ export function DistanceInput({
             <div className="flex w-full flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                     <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{locationName}</span>
+                    <span className="truncate">{locationName || "Locating area…"}</span>
                     {locationSource === "manual" ? (
                         <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                             Manual
