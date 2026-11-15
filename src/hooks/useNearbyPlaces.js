@@ -3,75 +3,39 @@ import { haversineDistanceKm } from "../utils/distance";
 
 const CACHE_TTL = 12 * 60 * 60 * 1000;
 const CACHE_MAX_DISTANCE_KM = 5;
-const QUERY_LIMIT = 250;
 const TOP_PLACES = 30;
 const MIN_USABLE_PLACES = 2;
-const ENDPOINT_TIMEOUT_MS = 7000;
 const TOTAL_SEARCH_TIMEOUT_MS = 15000;
 
-// Context search is adaptive: start tight around the user (everyday context),
-// widen to 25 km, then 50 km, so sparsely mapped regions still get at least a
-// couple of comparable places instead of nothing.
-const RADIUS_STAGES = [10000, 25000, 50000];
+// Context search is adaptive: start tight around the user (10 km),
+// widen to 25 km only if fewer than 2 places are found.
+const RADIUS_STAGES = [10000, 25000];
 
-// Public Overpass instances. The main one load-balances across backends that
-// are inconsistent about CORS headers (some GET responses lack
-// Access-Control-Allow-Origin entirely), so the documented POST interface is
-// used and mirrors are tried in order until one responds. Regional mirrors
-// (e.g. overpass.osm.ch) are deliberately excluded: they answer 200 with zero
-// elements for queries outside their region, which must not be treated as a
-// valid "no places here" result or be cached.
-const OVERPASS_ENDPOINTS = [
-    "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
-];
-
-async function fetchOverpass(query, signal) {
-    let lastError = null;
-    for (const endpoint of OVERPASS_ENDPOINTS) {
-        const endpointController = new AbortController();
-        let timedOut = false;
-        const abortEndpoint = () => endpointController.abort();
-        signal?.addEventListener("abort", abortEndpoint, { once: true });
-        if (signal?.aborted) endpointController.abort();
-        const timeoutId = setTimeout(() => {
-            timedOut = true;
-            endpointController.abort();
-        }, ENDPOINT_TIMEOUT_MS);
-
-        try {
-            const res = await fetch(endpoint, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/x-www-form-urlencoded",
-                },
-                body: `data=${encodeURIComponent(query)}`,
-                signal: endpointController.signal,
-            });
-            if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
-            const data = await res.json();
-            if (
-                !data ||
-                !Array.isArray(data.elements) ||
-                data.elements.length === 0
-            ) {
-                // Empty is a failure, not a result: it usually means a mirror
-                // that doesn't serve this region (or an Overpass timeout that
-                // returned `remark` with no elements). Try the next mirror.
-                throw new Error("Overpass returned no places");
-            }
-            return data;
-        } catch (err) {
-            if (signal?.aborted) throw err;
-            lastError = timedOut
-                ? new Error("Nearby place search timed out.")
-                : err;
-        } finally {
-            clearTimeout(timeoutId);
-            signal?.removeEventListener("abort", abortEndpoint);
-        }
+async function fetchPlaces(lat, lng, radius, signal) {
+    const roundedLat = Number(lat).toFixed(3);
+    const roundedLng = Number(lng).toFixed(3);
+    const res = await fetch(
+        `/api/places?lat=${roundedLat}&lng=${roundedLng}&radius=${radius}`,
+        {
+            headers: { Accept: "application/json" },
+            signal,
+        },
+    );
+    if (res.status === 429) {
+        const err = new Error("Nearby places are busy.");
+        err.status = 429;
+        throw err;
     }
-    throw lastError ?? new Error("All Overpass mirrors failed");
+    if (!res.ok) {
+        const err = new Error(`Places API HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+    }
+    const data = await res.json();
+    if (!data || !Array.isArray(data.elements)) {
+        throw new Error("Invalid places response");
+    }
+    return data;
 }
 
 const PLACE_WEIGHT = {
@@ -85,22 +49,6 @@ const PLACE_WEIGHT = {
 // Named, well-known features complement settlements — many regions don't tag
 // neighbourhoods at all, and a market, station, or hospital is just as good
 // as local distance context as a suburb is.
-const FEATURE_TAGS = {
-    amenity: [
-        "university",
-        "college",
-        "hospital",
-        "marketplace",
-        "townhall",
-        "stadium",
-        "library",
-        "police",
-    ],
-    railway: ["station"],
-    tourism: ["museum", "attraction", "zoo", "gallery", "viewpoint"],
-    shop: ["supermarket", "mall", "department_store"],
-};
-
 const FEATURE_WEIGHT = {
     university: 4,
     college: 3,
@@ -120,17 +68,6 @@ const FEATURE_WEIGHT = {
     mall: 2,
     department_store: 2,
 };
-
-function buildQuery(lat, lng, radiusMeters) {
-    const featureBlocks = [];
-    for (const [key, values] of Object.entries(FEATURE_TAGS)) {
-        const joined = values.join("|");
-        featureBlocks.push(
-            `node["${key}"~"^(${joined})$"]["name"](around:${radiusMeters},${lat},${lng});`,
-        );
-    }
-    return `[out:json][timeout:25];(node["place"~"^(city|town|suburb|village|neighbourhood)$"](around:${radiusMeters},${lat},${lng});${featureBlocks.join("")});out body ${QUERY_LIMIT};`;
-}
 
 function elementWeight(el) {
     const placeType = el.tags?.place;
@@ -157,22 +94,34 @@ function elementWeight(el) {
 
 // Dedup by name and by coordinates (~110 m clusters), keep the highest-scoring
 // name of each cluster, rank by importance − distance so local wins.
-function normalizeElements(elements, lat, lng) {
+// Handles both nodes (el.lat, el.lon) and ways/relations (el.center.lat, el.center.lon).
+export function normalizeElements(elements, lat, lng) {
     const seen = new Set();
     const byCoord = new Map();
     for (const el of elements) {
         const name = el.tags?.name;
         if (!name || seen.has(name)) continue;
+        const elLat = el.center?.lat ?? el.lat;
+        const elLon = el.center?.lon ?? el.lon;
+        if (
+            elLat == null ||
+            elLon == null ||
+            !Number.isFinite(elLat) ||
+            !Number.isFinite(elLon)
+        ) {
+            continue;
+        }
+
         seen.add(name);
-        const distanceKm = haversineDistanceKm([el.lat, el.lon], [lat, lng]);
+        const distanceKm = haversineDistanceKm([elLat, elLon], [lat, lng]);
         const score = elementWeight(el) * 100 - distanceKm;
-        const coordKey = `${el.lat.toFixed(3)},${el.lon.toFixed(3)}`;
+        const coordKey = `${elLat.toFixed(3)},${elLon.toFixed(3)}`;
         const existing = byCoord.get(coordKey);
         if (existing && existing.score >= score) continue;
         byCoord.set(coordKey, {
             name,
-            lat: el.lat,
-            lng: el.lon,
+            lat: elLat,
+            lng: elLon,
             placeType: el.tags?.place,
             distanceKm,
             score,
@@ -182,10 +131,10 @@ function normalizeElements(elements, lat, lng) {
 }
 
 function cacheKey(lat, lng) {
-    return `nearby_places_v6_${lat.toFixed(2)}_${lng.toFixed(2)}`;
+    return `nearby_places_v7_${lat.toFixed(2)}_${lng.toFixed(2)}`;
 }
 
-// Older cache versions (v4/v5) may hold empty or region-wrong place arrays
+// Older cache versions may hold empty or region-wrong place arrays
 // written by earlier fallback bugs. Purge them once so stale data can't
 // resurface.
 function purgeStaleCache(currentKey) {
@@ -284,8 +233,10 @@ export function useNearbyPlaces(location) {
             const collected = [];
             for (const radius of RADIUS_STAGES) {
                 try {
-                    const data = await fetchOverpass(
-                        buildQuery(lat, lng, radius),
+                    const data = await fetchPlaces(
+                        lat,
+                        lng,
+                        radius,
                         controller.signal,
                     );
                     collected.push(...data.elements);
@@ -297,6 +248,7 @@ export function useNearbyPlaces(location) {
                     }
                 } catch (err) {
                     if (err.name === "AbortError") throw err;
+                    if (err?.status === 429) throw err;
                 }
             }
 
@@ -312,7 +264,9 @@ export function useNearbyPlaces(location) {
             } else {
                 setPlaces([]);
                 setLoading(false);
-                setError("No nearby places found. You can still enter a distance or choose By Route.");
+                setError(
+                    "No nearby places found. You can still enter a distance or choose By Route.",
+                );
             }
         })().catch((err) => {
             if (abortRef.current !== controller) return;
@@ -321,7 +275,7 @@ export function useNearbyPlaces(location) {
             setError(
                 timedOut
                     ? "Nearby search timed out. You can still enter a distance or choose By Route."
-                    : /429/.test(err.message || "")
+                    : (err?.status === 429 || /429/.test(err.message || ""))
                       ? "Nearby places are busy. You can still enter a distance or choose By Route."
                       : "Nearby places are unavailable. You can still enter a distance or choose By Route.",
             );

@@ -2,6 +2,38 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import placesHandler from "./api/places.js";
+
+function placesDevProxy() {
+  return {
+    name: "distance-context-places-proxy",
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (!req.url?.startsWith("/api/places")) {
+          next();
+          return;
+        }
+
+        const requestUrl = new URL(req.url, "http://localhost");
+        req.query = Object.fromEntries(requestUrl.searchParams.entries());
+        try {
+          await placesHandler(req, res);
+        } catch {
+          if (!res.headersSent) {
+            res.statusCode = 502;
+            res.setHeader("Content-Type", "application/json; charset=utf-8");
+            res.end(
+              JSON.stringify({
+                code: "NETWORK_ERROR",
+                error: "Nearby search is unavailable. Check your connection and try again.",
+              }),
+            );
+          }
+        }
+      });
+    },
+  };
+}
 
 function geocodeDevProxy() {
   return {
@@ -73,7 +105,7 @@ function geocodeDevProxy() {
 }
 
 export default defineConfig({
-  plugins: [geocodeDevProxy(), tailwindcss(), react()],
+  plugins: [placesDevProxy(), geocodeDevProxy(), tailwindcss(), react()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
@@ -83,11 +115,12 @@ export default defineConfig({
     exclude: ["maplibre-gl"],
   },
   // Unit tests cover the pure util layer only (distance, format, place
-  // matching, anchors) so they need no DOM — keep `environment: "node"` and
-  // avoid a jsdom dependency until hook/component tests are actually wanted.
+  // matching, anchors) and api handlers so they need no DOM — keep
+  // `environment: "node"` and avoid a jsdom dependency until hook/component
+  // tests are actually wanted.
   test: {
     environment: "node",
-    include: ["src/**/*.test.js"],
+    include: ["src/**/*.test.js", "api/**/*.test.js"],
     restoreMocks: true,
   },
 });
