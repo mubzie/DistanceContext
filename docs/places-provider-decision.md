@@ -23,7 +23,7 @@ We need a resilient architecture that:
 
 | Option | Cost | Ops Overhead | SLA & Reliability | Regional Coverage | Assessment |
 |---|---|---|---|---|---|
-| **Public Overpass via Proxy (Current)** | Free ($0) | Zero | No SLA; prone to peak-hour throttling | Global OSM | **Accepted for Phase 1.** With server-side 24 h CDN caching, in-memory 429 backoff, and the static 11,346 South-West places fallback, public Overpass provides live data without operational cost or credentials. |
+| **Public Overpass via Proxy (Current)** | Free ($0) | Zero | No SLA; prone to peak-hour throttling | Global OSM | **Accepted for Phase 1.** With server-side 24 h CDN caching, in-memory 429 backoff, and the static 8,744 South-West places fallback, public Overpass provides live data without operational cost or credentials. |
 | **Managed Overpass (e.g. overpass.ch, Geofabrik, Overspan)** | Free tier / ~$5–$15/mo | Very Low | High uptime; dedicated rate limits | Global / Regional OSM | **Top candidate for Phase 2.** Drop-in compatibility with existing Overpass QL via the `OVERPASS_BASE_URL` environment variable. Requires no client or query rewrites. |
 | **Self-Hosted Overpass on VPS (Nigeria PBF extract)** | ~$5–$10/mo (Hetzner / DO) | High (OS updates, PBF imports, diff cron, storage) | Full control; zero rate limits | Nigeria only | **Viable for high scale.** High operational overhead to import Geofabrik Nigeria extracts and maintain daily diff synchronization. Deferred until traffic warrants it. |
 | **Geoapify Places API** | Free tier (3,000 req/day); then ~$59/mo | Zero | 99.9% commercial SLA; fast edge response | Global OSM-based | **Strong commercial alternative.** Provides categorised POI endpoints (`populated_place`, `commercial`, `education`, `healthcare`). Clean JSON response, but requires query transformation logic in `api/places.js`. |
@@ -38,7 +38,7 @@ We adopt a **phased architecture** centered on an **abstracted server proxy**:
 
 1. **Phase 1 (Implemented & Active)**:
    - **Upstream:** Public Overpass API via the [`/api/places`](file:///api/places.js) serverless proxy.
-   - **Resilience:** Static dataset of 11,346 populated places in South-West Nigeria ([`src/data/southWestPlaces.json`](file:///src/data/southWestPlaces.json)) bundled into a code-split chunk.
+   - **Resilience:** Static dataset of 8,744 populated places in South-West Nigeria ([`src/data/southWestPlaces.json`](file:///src/data/southWestPlaces.json)) bundled into a code-split chunk.
    - **Edge Caching:** `Cache-Control: public, s-maxage=86400, stale-while-revalidate=604800` keyed on 3-decimal coordinates (~100 m).
    - **Backoff:** Upstream 429 responses trigger a minimum 30-second backoff in the server instance, returning HTTP 429 with `Retry-After` immediately to reduce upstream load.
    - **Graceful Fallback:** When `/api/places` fails or times out, the client automatically switches to the static South-West dataset and presents a non-blocking informational notice (*"Live nearby search is unavailable. Showing saved places."*). If completely outside the region, the client presents an action button to switch to **By Route** mode.
