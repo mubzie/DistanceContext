@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+    isWithinSouthWestBounds,
     nearestStaticPlaces,
     SOUTH_WEST_STATE_CODES,
 } from "./staticPlaces";
@@ -117,5 +118,11 @@ describe("nearestStaticPlaces", () => {
             "NG-ON",
             "NG-EK",
         ]);
+    });
+
+    it("recognizes the South-West bounding box", () => {
+        expect(isWithinSouthWestBounds(6.8477, 3.6441)).toBe(true);
+        expect(isWithinSouthWestBounds(9.0765, 7.3986)).toBe(false);
+        expect(isWithinSouthWestBounds(NaN, 3.64)).toBe(false);
     });
 });

@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { nearestStaticPlaces } from "../utils/staticPlaces";
+import {
+    isSouthWestState,
+    isWithinSouthWestBounds,
+    nearestStaticPlaces,
+} from "../utils/staticPlaces";
 
 let cachedPlacesPromise = null;
 let cachedPlaces = null;
@@ -21,32 +25,59 @@ function loadPlaces() {
 
 /**
  * Hook providing static populated places for the six South-West Nigerian states.
- * Dynamically imports southWestPlaces.json once into module cache, then computes
- * nearest places within 50 km (up to 30) for the active location.
+ * The 1.1 MB dataset is imported only once the location is known to be inside
+ * the region (or inside the South-West bounding box while the state resolves),
+ * never for an outside-region user, and is cached at module level.
  */
 export function useSouthWestPlaces(activeLocation, stateCode = null) {
     const [dataset, setDataset] = useState(cachedPlaces);
-    const [loading, setLoading] = useState(!cachedPlaces);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState(null);
+
+    const shouldLoad = Boolean(
+        activeLocation &&
+            (stateCode
+                ? isSouthWestState(stateCode)
+                : isWithinSouthWestBounds(activeLocation.lat, activeLocation.lng)),
+    );
 
     useEffect(() => {
+        if (!shouldLoad) {
+            setLoading(false);
+            setError(null);
+            return;
+        }
+
         if (cachedPlaces) {
             setDataset(cachedPlaces);
             setLoading(false);
+            setError(null);
             return;
         }
 
         let cancelled = false;
-        loadPlaces().then((data) => {
-            if (!cancelled) {
-                setDataset(data);
-                setLoading(false);
-            }
-        });
+        setLoading(true);
+        setError(null);
+
+        loadPlaces()
+            .then((data) => {
+                if (!cancelled) {
+                    setDataset(data);
+                    setLoading(false);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) {
+                    setDataset(null);
+                    setLoading(false);
+                    setError(new Error("Saved places are unavailable."));
+                }
+            });
 
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [shouldLoad]);
 
     const places = useMemo(() => {
         if (!dataset || !activeLocation) return [];
@@ -57,8 +88,5 @@ export function useSouthWestPlaces(activeLocation, stateCode = null) {
         });
     }, [dataset, activeLocation?.lat, activeLocation?.lng, stateCode]);
 
-    return {
-        places,
-        loading,
-    };
+    return { places, loading, error };
 }

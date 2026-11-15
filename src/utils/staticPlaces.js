@@ -16,6 +16,22 @@ export function isSouthWestState(code) {
 }
 
 /**
+ * Coarse bounding box for the six South-West states. Used only when the
+ * reverse-geocoded state is still unknown, so the 1.1 MB static dataset does
+ * not load for users outside the region while their state is resolving.
+ */
+export function isWithinSouthWestBounds(lat, lng) {
+    return (
+        Number.isFinite(lat) &&
+        Number.isFinite(lng) &&
+        lat >= 5 &&
+        lat <= 10 &&
+        lng >= 2.5 &&
+        lng <= 7
+    );
+}
+
+/**
  * Filter and sort static places within radius of a given location.
  * When stateCode is provided and belongs to the South-West, restricts to that state;
  * otherwise filters strictly by proximity to the South-West dataset.

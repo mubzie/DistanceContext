@@ -13,6 +13,7 @@ import { landmarkFrames } from "../data/landmarks";
 import { haversineDistanceKm, toKilometers } from "../utils/distance";
 import { formatDistance, formatTime } from "../utils/format";
 import { mergePlaceLists } from "../utils/placeMatch";
+import { getPlacesStatus } from "../utils/placesStatus";
 import { LAGOS_PLACES } from "../data/lagosPlaces";
 import {
     reverseGeocode,
@@ -113,20 +114,18 @@ export function useDistanceContext() {
         );
     }, [activeLocation, remotePlaces, staticPlaces, useLagosCurated]);
 
-    // Live places win; when they fail or time out in the six South-West states,
-    // the static regional dataset (or curated Lagos index inside Lagos) fills in
-    // so distance mode (pairs, suggestions, autocomplete) keeps working instead
-    // of blocking the user with an error. Outside the six states without static
-    // data, the live error is preserved.
-    const hasFallbackPlaces =
-        (staticPlaces && staticPlaces.length > 0) || useLagosCurated;
-    const placesFallback =
-        hasLocation && hasFallbackPlaces && Boolean(remotePlacesError);
-    const placesError =
-        hasLocation && !placesFallback ? remotePlacesError : null;
-    const placesLoading =
-        remotePlacesLoading ||
-        (staticPlacesLoading && (!remotePlaces || remotePlaces.length === 0));
+    // Static data must win over the live loading state: when saved places are
+    // available, show the local list immediately and let the live request fill
+    // in later. The fallback notice only appears after a live failure.
+    const { placesLoading, placesFallback, placesError } = getPlacesStatus({
+        hasLocation,
+        remotePlaces,
+        remotePlacesLoading,
+        remotePlacesError,
+        staticPlaces,
+        staticPlacesLoading,
+        useLagosCurated,
+    });
 
     const saved = loadPrefs();
 

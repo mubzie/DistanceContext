@@ -265,7 +265,7 @@ export function useNearbyPlaces(location) {
                 setPlaces([]);
                 setLoading(false);
                 setError(
-                    "No nearby places found. You can still enter a distance or choose By Route.",
+                    "No nearby places found.",
                 );
             }
         })().catch((err) => {
@@ -274,10 +274,10 @@ export function useNearbyPlaces(location) {
             setPlaces([]);
             setError(
                 timedOut
-                    ? "Nearby search timed out. You can still enter a distance or choose By Route."
+                    ? "Nearby search timed out."
                     : (err?.status === 429 || /429/.test(err.message || ""))
-                      ? "Nearby places are busy. You can still enter a distance or choose By Route."
-                      : "Nearby places are unavailable. You can still enter a distance or choose By Route.",
+                      ? "Nearby places are busy."
+                      : "Nearby places are unavailable.",
             );
             setLoading(false);
         })

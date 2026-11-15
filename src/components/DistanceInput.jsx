@@ -303,8 +303,8 @@ export function DistanceInput({
                 <div className="flex w-full flex-col gap-3">
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Finding places near you&hellip; You can still enter a
-                        distance or choose By Route.
+                        Finding places near you&hellip; You can switch to By
+                        Route while we look.
                     </div>
                     <div className="grid w-full gap-3 md:grid-cols-2">
                         {Array.from({ length: 6 }).map((_, i) => (
