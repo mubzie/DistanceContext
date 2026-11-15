@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import handler, {
     buildOverpassPlacesQuery,
     _resetBackoffForTest,
+    _resetRateLimitForTest,
     _setBlockedUntilForTest,
 } from "./places.js";
 
@@ -56,6 +57,7 @@ describe("api/places handler", () => {
 
     beforeEach(() => {
         _resetBackoffForTest();
+        _resetRateLimitForTest();
     });
 
     afterEach(() => {
@@ -156,5 +158,31 @@ describe("api/places handler", () => {
 
         expect(res.statusCode).toBe(504);
         expect(res.body.code).toBe("TIMEOUT");
+    });
+
+    it("rate limits a client after 60 requests in a minute", async () => {
+        globalThis.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({ elements: [] }),
+        });
+
+        const req = {
+            method: "GET",
+            query: { lat: "6.84", lng: "3.64" },
+            headers: { "x-forwarded-for": "203.0.113.7" },
+        };
+
+        for (let i = 0; i < 60; i++) {
+            const res = mockResponse();
+            await handler(req, res);
+            expect(res.statusCode).toBe(200);
+        }
+
+        const limited = mockResponse();
+        await handler(req, limited);
+        expect(limited.statusCode).toBe(429);
+        expect(limited.body.code).toBe("RATE_LIMITED");
+        expect(limited.headers["retry-after"]).toBe("60");
     });
 });

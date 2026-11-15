@@ -11,8 +11,38 @@ const QUERY_LIMIT = 100;
 // Shared in-process backoff timestamp across invocations in the same instance
 let blockedUntil = 0;
 
+// Per-instance, per-client limiter. The CDN cache handles the bulk of repeat
+// traffic; this keeps a single client from using the proxy as an Overpass tap.
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX = 60;
+const rateBuckets = new Map();
+
 export function _resetBackoffForTest() {
     blockedUntil = 0;
+}
+
+export function _resetRateLimitForTest() {
+    rateBuckets.clear();
+}
+
+function clientIp(req) {
+    const forwarded = req.headers?.["x-forwarded-for"];
+    if (typeof forwarded === "string" && forwarded.trim()) {
+        return forwarded.split(",")[0].trim();
+    }
+    return req.socket?.remoteAddress || "unknown";
+}
+
+function isRateLimited(req) {
+    const now = Date.now();
+    const key = clientIp(req);
+    const bucket = rateBuckets.get(key);
+    if (!bucket || now - bucket.start >= RATE_LIMIT_WINDOW_MS) {
+        rateBuckets.set(key, { start: now, count: 1 });
+        return false;
+    }
+    bucket.count += 1;
+    return bucket.count > RATE_LIMIT_MAX;
 }
 
 export function _setBlockedUntilForTest(time) {
@@ -99,6 +129,14 @@ export default async function handler(req, res) {
         return sendJson(res, 429, {
             code: "RATE_LIMITED",
             error: "Nearby search is busy. Try again in a moment.",
+        });
+    }
+
+    if (isRateLimited(req)) {
+        res.setHeader("Retry-After", "60");
+        return sendJson(res, 429, {
+            code: "RATE_LIMITED",
+            error: "Too many nearby searches. Try again in a minute.",
         });
     }
 
