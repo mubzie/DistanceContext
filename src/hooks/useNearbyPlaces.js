@@ -3,6 +3,7 @@ import { haversineDistanceKm } from "../utils/distance";
 
 const CACHE_TTL = 12 * 60 * 60 * 1000;
 const CACHE_MAX_DISTANCE_KM = 5;
+const MAX_CACHE_ENTRIES = 5;
 const TOP_PLACES = 30;
 const MIN_USABLE_PLACES = 2;
 const TOTAL_SEARCH_TIMEOUT_MS = 15000;
@@ -10,6 +11,38 @@ const TOTAL_SEARCH_TIMEOUT_MS = 15000;
 // Context search is adaptive: start tight around the user (10 km),
 // widen to 25 km only if fewer than 2 places are found.
 const RADIUS_STAGES = [10000, 25000];
+
+export async function collectStagedPlaces(
+    stages,
+    fetcher,
+    isEnough = () => false,
+) {
+    const collected = [];
+    let anySuccess = false;
+    let lastError = null;
+
+    for (const radius of stages) {
+        try {
+            const data = await fetcher(radius);
+            anySuccess = true;
+            if (Array.isArray(data?.elements)) {
+                collected.push(...data.elements);
+            }
+            if (isEnough(collected)) {
+                break;
+            }
+        } catch (err) {
+            if (err?.name === "AbortError" || err?.status === 429) throw err;
+            lastError = err;
+        }
+    }
+
+    if (!anySuccess && lastError) {
+        throw lastError;
+    }
+
+    return collected;
+}
 
 async function fetchPlaces(lat, lng, radius, signal) {
     const roundedLat = Number(lat).toFixed(3);
@@ -135,17 +168,44 @@ function cacheKey(lat, lng) {
 }
 
 // Older cache versions may hold empty or region-wrong place arrays
-// written by earlier fallback bugs. Purge them once so stale data can't
-// resurface.
-function purgeStaleCache(currentKey) {
-    const staleKeys = [];
-    for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && key.startsWith("nearby_places_v") && key !== currentKey) {
-            staleKeys.push(key);
+// written by earlier fallback bugs. Purge legacy keys and expired entries, and
+// keep only a bounded number of valid grid cells so concurrent tabs or nearby
+// movements do not wipe each other's fresh cache.
+function purgeStaleCache(currentKey, now = Date.now()) {
+    try {
+        const toRemove = [];
+        const validEntries = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (!key || !key.startsWith("nearby_places_v") || key === currentKey) {
+                continue;
+            }
+            if (!key.startsWith("nearby_places_v7_")) {
+                toRemove.push(key);
+                continue;
+            }
+            try {
+                const parsed = JSON.parse(localStorage.getItem(key) || "");
+                if (!parsed || !Number.isFinite(parsed.ts) || now - parsed.ts > CACHE_TTL) {
+                    toRemove.push(key);
+                } else {
+                    validEntries.push({ key, ts: parsed.ts });
+                }
+            } catch {
+                toRemove.push(key);
+            }
         }
+        for (const key of toRemove) localStorage.removeItem(key);
+
+        if (validEntries.length >= MAX_CACHE_ENTRIES) {
+            validEntries.sort((a, b) => b.ts - a.ts);
+            for (const entry of validEntries.slice(MAX_CACHE_ENTRIES - 1)) {
+                localStorage.removeItem(entry.key);
+            }
+        }
+    } catch {
+        // Storage disabled or restricted.
     }
-    for (const key of staleKeys) localStorage.removeItem(key);
 }
 
 // Cache entries remember where they were fetched; they're only reused when the
@@ -185,7 +245,7 @@ function writeCache(lat, lng, data) {
 
 export function useNearbyPlaces(location) {
     const [places, setPlaces] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
     const [retryCount, setRetryCount] = useState(0);
     const abortRef = useRef(null);
@@ -230,27 +290,13 @@ export function useNearbyPlaces(location) {
         setError(null);
 
         (async () => {
-            const collected = [];
-            for (const radius of RADIUS_STAGES) {
-                try {
-                    const data = await fetchPlaces(
-                        lat,
-                        lng,
-                        radius,
-                        controller.signal,
-                    );
-                    collected.push(...data.elements);
-                    if (
-                        normalizeElements(collected, lat, lng).length >=
-                        MIN_USABLE_PLACES
-                    ) {
-                        break;
-                    }
-                } catch (err) {
-                    if (err.name === "AbortError") throw err;
-                    if (err?.status === 429) throw err;
-                }
-            }
+            const collected = await collectStagedPlaces(
+                RADIUS_STAGES,
+                (radius) => fetchPlaces(lat, lng, radius, controller.signal),
+                (elements) =>
+                    normalizeElements(elements, lat, lng).length >=
+                    MIN_USABLE_PLACES,
+            );
 
             if (abortRef.current !== controller) return;
 

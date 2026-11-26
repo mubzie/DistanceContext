@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { normalizeElements } from "./useNearbyPlaces.js";
+import { describe, it, expect, vi } from "vitest";
+import { collectStagedPlaces, normalizeElements } from "./useNearbyPlaces.js";
 
 describe("useNearbyPlaces normalizeElements", () => {
     const originLat = 6.84;
@@ -103,5 +103,84 @@ describe("useNearbyPlaces normalizeElements", () => {
 
         const result = normalizeElements(raw, originLat, originLng);
         expect(result[0].name).toBe("Sagamu City");
+    });
+});
+
+describe("useNearbyPlaces collectStagedPlaces", () => {
+    it("stops after the first stage when enough places are returned", async () => {
+        const fetcher = vi.fn().mockResolvedValue({
+            elements: [
+                { type: "node", id: 1, tags: { name: "A" } },
+                { type: "node", id: 2, tags: { name: "B" } },
+            ],
+        });
+
+        const collected = await collectStagedPlaces(
+            [10000, 25000],
+            fetcher,
+            (items) => items.length >= 2,
+        );
+        expect(collected).toHaveLength(2);
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(fetcher).toHaveBeenCalledWith(10000);
+    });
+
+    it("widens to later stages when stage 1 fails or is sparse", async () => {
+        const fetcher = vi
+            .fn()
+            .mockRejectedValueOnce(Object.assign(new Error("Places API HTTP 502"), { status: 502 }))
+            .mockResolvedValueOnce({
+                elements: [
+                    { type: "node", id: 1, tags: { name: "A" } },
+                    { type: "node", id: 2, tags: { name: "B" } },
+                ],
+            });
+
+        const collected = await collectStagedPlaces(
+            [10000, 25000],
+            fetcher,
+            (items) => items.length >= 2,
+        );
+        expect(collected).toHaveLength(2);
+        expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
+    it("throws the stage error when every stage fails instead of masking as empty", async () => {
+        const err = Object.assign(new Error("Places API HTTP 502"), { status: 502 });
+        const fetcher = vi.fn().mockRejectedValue(err);
+
+        await expect(
+            collectStagedPlaces([10000, 25000], fetcher, (items) => items.length >= 2),
+        ).rejects.toThrow("Places API HTTP 502");
+    });
+
+    it("returns empty array without throwing when a stage succeeds with zero places", async () => {
+        const fetcher = vi
+            .fn()
+            .mockResolvedValueOnce({ elements: [] })
+            .mockRejectedValueOnce(new Error("Places API HTTP 502"));
+
+        const collected = await collectStagedPlaces(
+            [10000, 25000],
+            fetcher,
+            (items) => items.length >= 2,
+        );
+        expect(collected).toEqual([]);
+    });
+
+    it("rethrows 429 and AbortError immediately without trying later stages", async () => {
+        const rateLimitErr = Object.assign(new Error("Busy"), { status: 429 });
+        const fetcher429 = vi.fn().mockRejectedValue(rateLimitErr);
+        await expect(collectStagedPlaces([10000, 25000], fetcher429)).rejects.toBe(
+            rateLimitErr,
+        );
+        expect(fetcher429).toHaveBeenCalledTimes(1);
+
+        const abortErr = Object.assign(new Error("Aborted"), { name: "AbortError" });
+        const fetcherAbort = vi.fn().mockRejectedValue(abortErr);
+        await expect(collectStagedPlaces([10000, 25000], fetcherAbort)).rejects.toBe(
+            abortErr,
+        );
+        expect(fetcherAbort).toHaveBeenCalledTimes(1);
     });
 });
