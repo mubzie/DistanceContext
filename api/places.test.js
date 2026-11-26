@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import handler, {
     buildOverpassPlacesQuery,
+    _rateBucketCountForTest,
     _resetBackoffForTest,
     _resetRateLimitForTest,
     _setBlockedUntilForTest,
@@ -72,17 +73,20 @@ describe("api/places handler", () => {
         expect(res.headers.allow).toBe("GET");
     });
 
-    it("validates missing or invalid coordinates with 400", async () => {
-        const req1 = { method: "GET", query: { lat: "invalid", lng: "3.3" } };
-        const res1 = mockResponse();
-        await handler(req1, res1);
-        expect(res1.statusCode).toBe(400);
-        expect(res1.body.code).toBe("INVALID_COORDINATES");
-
-        const req2 = { method: "GET", query: { lat: "6.5" } };
-        const res2 = mockResponse();
-        await handler(req2, res2);
-        expect(res2.statusCode).toBe(400);
+    it("validates missing, blank, or out-of-range coordinates with 400", async () => {
+        for (const query of [
+            { lat: "invalid", lng: "3.3" },
+            { lat: "6.5" },
+            { lat: "", lng: "3.3" },
+            { lat: "   ", lng: "3.3" },
+            { lat: "91", lng: "3.3" },
+            { lat: "6.5", lng: "-181" },
+        ]) {
+            const res = mockResponse();
+            await handler({ method: "GET", query }, res);
+            expect(res.statusCode).toBe(400);
+            expect(res.body.code).toBe("INVALID_COORDINATES");
+        }
     });
 
     it("returns successful Overpass places with CDN caching headers", async () => {
@@ -184,5 +188,28 @@ describe("api/places handler", () => {
         expect(limited.statusCode).toBe(429);
         expect(limited.body.code).toBe("RATE_LIMITED");
         expect(limited.headers["retry-after"]).toBe("60");
+    });
+
+    it("caps rate-limit bucket growth under many distinct client IPs", async () => {
+        globalThis.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({ elements: [] }),
+        });
+
+        for (let i = 0; i < 2050; i++) {
+            const res = mockResponse();
+            await handler(
+                {
+                    method: "GET",
+                    query: { lat: "6.84", lng: "3.64" },
+                    headers: { "x-forwarded-for": `203.0.113.${i}` },
+                },
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+        }
+
+        expect(_rateBucketCountForTest()).toBeLessThanOrEqual(2000);
     });
 });

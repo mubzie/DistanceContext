@@ -1,3 +1,11 @@
+import {
+    createRateLimiter,
+    isValidViewbox,
+    parseCoordinates,
+    queryValue,
+    sendJson,
+} from "./_http.js";
+
 const NOMINATIM_BASE_URL =
     process.env.NOMINATIM_BASE_URL || "https://nominatim.openstreetmap.org";
 const NOMINATIM_CONTACT = process.env.NOMINATIM_CONTACT;
@@ -8,15 +16,24 @@ const NOMINATIM_CONTACT = process.env.NOMINATIM_CONTACT;
 // a definitive 504 rather than a wall-clock timeout.
 const UPSTREAM_TIMEOUT_MS = 8000;
 
-function queryValue(value) {
-    return Array.isArray(value) ? value[0] : value;
+let blockedUntil = 0;
+
+const limiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 60,
+    maxBuckets: 2000,
+});
+
+export function _resetBackoffForTest() {
+    blockedUntil = 0;
 }
 
-function sendJson(res, status, body, cacheControl) {
-    res.status(status);
-    res.setHeader("Content-Type", "application/json; charset=utf-8");
-    if (cacheControl) res.setHeader("Cache-Control", cacheControl);
-    res.json(body);
+export function _resetRateLimitForTest() {
+    limiter.reset();
+}
+
+export function _setBlockedUntilForTest(time) {
+    blockedUntil = time;
 }
 
 function upstreamUrl(mode, query) {
@@ -32,8 +49,8 @@ function upstreamUrl(mode, query) {
     url.searchParams.set("addressdetails", "1");
 
     if (mode === "reverse") {
-        url.searchParams.set("lat", query.lat);
-        url.searchParams.set("lon", query.lon);
+        url.searchParams.set("lat", String(query.lat));
+        url.searchParams.set("lon", String(query.lng));
         url.searchParams.set("zoom", "14");
     } else {
         url.searchParams.set("q", query.q);
@@ -50,9 +67,17 @@ export default async function handler(req, res) {
         return sendJson(res, 405, { error: "Method not allowed" });
     }
 
-    const mode = queryValue(req.query?.mode) || "search";
-    const q = String(queryValue(req.query?.q) || "").trim();
+    const query = req.query || {};
+    const mode = queryValue(query.mode) || "search";
 
+    if (mode !== "search" && mode !== "reverse") {
+        return sendJson(res, 400, {
+            code: "INVALID_MODE",
+            error: "Unsupported geocoding mode.",
+        });
+    }
+
+    const q = String(queryValue(query.q) || "").trim();
     if (mode === "search" && q.length < 2) {
         return sendJson(res, 400, {
             code: "INVALID_QUERY",
@@ -60,22 +85,40 @@ export default async function handler(req, res) {
         });
     }
 
-    const lat = queryValue(req.query?.lat);
-    const lon = queryValue(req.query?.lon);
-    if (
-        mode === "reverse" &&
-        (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon)))
-    ) {
+    const viewbox = queryValue(query.viewbox);
+    if (mode === "search" && !isValidViewbox(viewbox)) {
         return sendJson(res, 400, {
-            code: "INVALID_COORDINATES",
-            error: "Valid coordinates are required.",
+            code: "INVALID_VIEWBOX",
+            error: "Invalid search viewbox.",
         });
     }
 
-    if (mode !== "search" && mode !== "reverse") {
-        return sendJson(res, 400, {
-            code: "INVALID_MODE",
-            error: "Unsupported geocoding mode.",
+    let coords = null;
+    if (mode === "reverse") {
+        coords = parseCoordinates(queryValue(query.lat), queryValue(query.lon));
+        if (!coords) {
+            return sendJson(res, 400, {
+                code: "INVALID_COORDINATES",
+                error: "Valid coordinates are required.",
+            });
+        }
+    }
+
+    const now = Date.now();
+    if (now < blockedUntil) {
+        const retryAfter = Math.max(1, Math.ceil((blockedUntil - now) / 1000));
+        res.setHeader("Retry-After", String(retryAfter));
+        return sendJson(res, 429, {
+            code: "RATE_LIMITED",
+            error: "Location search is busy. Try again in a moment.",
+        });
+    }
+
+    if (limiter.isLimited(req, now)) {
+        res.setHeader("Retry-After", "60");
+        return sendJson(res, 429, {
+            code: "RATE_LIMITED",
+            error: "Too many location searches. Try again in a minute.",
         });
     }
 
@@ -91,9 +134,9 @@ export default async function handler(req, res) {
             upstream = await fetch(
                 upstreamUrl(mode, {
                     q,
-                    lat,
-                    lon,
-                    viewbox: queryValue(req.query?.viewbox),
+                    lat: coords?.lat,
+                    lng: coords?.lng,
+                    viewbox,
                 }),
                 { headers, signal: controller.signal },
             );
@@ -102,8 +145,10 @@ export default async function handler(req, res) {
         }
 
         if (upstream.status === 429) {
-            const retryAfter = upstream.headers.get("retry-after");
-            if (retryAfter) res.setHeader("Retry-After", retryAfter);
+            const retryHeader = upstream.headers?.get?.("retry-after");
+            const waitSec = Math.max(5, parseInt(retryHeader, 10) || 30);
+            blockedUntil = Date.now() + waitSec * 1000;
+            res.setHeader("Retry-After", String(waitSec));
             return sendJson(res, 429, {
                 code: "RATE_LIMITED",
                 error: "Location search is busy. Try again in a moment.",
@@ -117,7 +162,16 @@ export default async function handler(req, res) {
             });
         }
 
-        const data = await upstream.json();
+        let data;
+        try {
+            data = await upstream.json();
+        } catch {
+            return sendJson(res, 502, {
+                code: "INVALID_RESPONSE",
+                error: "Location search returned an invalid response.",
+            });
+        }
+
         if (mode === "search" && !Array.isArray(data)) {
             return sendJson(res, 502, {
                 code: "INVALID_RESPONSE",
@@ -129,6 +183,13 @@ export default async function handler(req, res) {
             return sendJson(res, 404, {
                 code: "NOT_FOUND",
                 error: `Location "${q}" was not found.`,
+            });
+        }
+
+        if (mode === "reverse" && (!data || typeof data !== "object" || data.error)) {
+            return sendJson(res, 404, {
+                code: "NOT_FOUND",
+                error: "Location was not found.",
             });
         }
 

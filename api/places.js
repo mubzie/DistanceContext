@@ -1,3 +1,10 @@
+import {
+    createRateLimiter,
+    parseCoordinates,
+    queryValue,
+    sendJson,
+} from "./_http.js";
+
 const OVERPASS_BASE_URL =
     process.env.OVERPASS_BASE_URL || "https://overpass-api.de/api/interpreter";
 const OVERPASS_CONTACT = process.env.OVERPASS_CONTACT;
@@ -13,59 +20,26 @@ let blockedUntil = 0;
 
 // Per-instance, per-client limiter. The CDN cache handles the bulk of repeat
 // traffic; this keeps a single client from using the proxy as an Overpass tap.
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX = 60;
-const rateBuckets = new Map();
+const limiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 60,
+    maxBuckets: 2000,
+});
 
 export function _resetBackoffForTest() {
     blockedUntil = 0;
 }
 
 export function _resetRateLimitForTest() {
-    rateBuckets.clear();
+    limiter.reset();
 }
 
-function clientIp(req) {
-    const forwarded = req.headers?.["x-forwarded-for"];
-    if (typeof forwarded === "string" && forwarded.trim()) {
-        return forwarded.split(",")[0].trim();
-    }
-    return req.socket?.remoteAddress || "unknown";
-}
-
-function isRateLimited(req) {
-    const now = Date.now();
-    const key = clientIp(req);
-    const bucket = rateBuckets.get(key);
-    if (!bucket || now - bucket.start >= RATE_LIMIT_WINDOW_MS) {
-        rateBuckets.set(key, { start: now, count: 1 });
-        return false;
-    }
-    bucket.count += 1;
-    return bucket.count > RATE_LIMIT_MAX;
+export function _rateBucketCountForTest() {
+    return limiter._sizeForTest();
 }
 
 export function _setBlockedUntilForTest(time) {
     blockedUntil = time;
-}
-
-function queryValue(value) {
-    return Array.isArray(value) ? value[0] : value;
-}
-
-function sendJson(res, status, body, cacheControl) {
-    if (typeof res.status === "function") {
-        res.status(status);
-    } else {
-        res.statusCode = status;
-    }
-    res.setHeader("Content-Type", "application/json; charset=utf-8");
-    if (cacheControl) res.setHeader("Cache-Control", cacheControl);
-    if (typeof res.json === "function") {
-        res.json(body);
-    } else {
-        res.end(JSON.stringify(body));
-    }
 }
 
 const FEATURE_TAGS = {
@@ -104,15 +78,15 @@ export default async function handler(req, res) {
     const query = req.query || {};
     const latRaw = queryValue(query.lat);
     const lngRaw = queryValue(query.lng ?? query.lon);
-    const lat = Number(latRaw);
-    const lng = Number(lngRaw);
+    const coords = parseCoordinates(latRaw, lngRaw);
 
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    if (!coords) {
         return sendJson(res, 400, {
             code: "INVALID_COORDINATES",
             error: "Valid coordinates (lat and lng) are required.",
         });
     }
+    const { lat, lng } = coords;
 
     let radius = parseInt(queryValue(query.radius), 10);
     if (!Number.isFinite(radius) || radius <= 0) {
@@ -132,7 +106,7 @@ export default async function handler(req, res) {
         });
     }
 
-    if (isRateLimited(req)) {
+    if (limiter.isLimited(req, now)) {
         res.setHeader("Retry-After", "60");
         return sendJson(res, 429, {
             code: "RATE_LIMITED",
@@ -163,7 +137,7 @@ export default async function handler(req, res) {
         }
 
         if (upstream.status === 429) {
-            const retryHeader = upstream.headers.get("retry-after");
+            const retryHeader = upstream.headers?.get?.("retry-after");
             const waitSec = Math.max(5, parseInt(retryHeader, 10) || 30);
             blockedUntil = Date.now() + waitSec * 1000;
             res.setHeader("Retry-After", String(waitSec));
@@ -180,7 +154,15 @@ export default async function handler(req, res) {
             });
         }
 
-        const data = await upstream.json();
+        let data;
+        try {
+            data = await upstream.json();
+        } catch {
+            return sendJson(res, 502, {
+                code: "INVALID_RESPONSE",
+                error: "Nearby places returned an invalid response.",
+            });
+        }
         if (!data || !Array.isArray(data.elements)) {
             return sendJson(res, 502, {
                 code: "INVALID_RESPONSE",
