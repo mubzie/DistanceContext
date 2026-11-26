@@ -16,6 +16,7 @@ import {
 } from "./ui/card";
 import { Car, Footprints, Loader2, MapPin } from "lucide-react";
 import { MapOverlay } from "./MapOverlay";
+import { RouteSeamBar } from "./RouteSeamBar";
 import { Button } from "./ui/button";
 import { geojsonLineMidpoint } from "../utils/distance";
 import { formatDistance } from "../utils/format";
@@ -494,7 +495,18 @@ export function RouteMap({
         routeDistanceKm > 0 &&
         Boolean(ringLocation) &&
         (nearbyPlaces?.length ?? 0) > 0;
+    // Same guard as the summary components: with nothing to show the map
+    // keeps all four rounded corners instead of a square seam.
+    const showSeamBar = Boolean(route && displayDistanceKm);
     const countingTime = travelRunning && travelProgress != null;
+    const minutesOverride = countingTime
+        ? estimatedMinutes * travelProgress
+        : null;
+    // Both surfaces show the same legend; building it once keeps the
+    // desktop card and the mobile seam bar from disagreeing.
+    const comparisonLegend = showTiles
+        ? { text: frameLegend(comparisonFrame), color: LANDMARK_COLOR }
+        : null;
 
     useEffect(() => {
         if (!travelRunning) return undefined;
@@ -669,12 +681,20 @@ export function RouteMap({
                     )}
                 </div>
             </CardHeader>
-            <CardContent className="h-full p-2">
-                <div className="relative overflow-hidden rounded-[.5rem] h-full">
+            <CardContent className="flex min-h-0 flex-1 flex-col p-2">
+                {/* The map and the summary are one rounded panel: the map
+                    keeps the top corners, the footer closes the bottom. On
+                    desktop the footer is hidden and the map rounds fully. */}
+                <div
+                    className={`relative min-h-0 flex-1 overflow-hidden md:rounded-[.5rem] ${
+                        showSeamBar ? "rounded-t-xl" : "rounded-xl"
+                    }`}
+                >
                     <Map
                         ref={mapRef}
                         center={center}
                         zoom={mapZoom}
+                        theme="light"
                         className="h-full w-full"
                     >
                         <RecenterOnLocation
@@ -1060,23 +1080,22 @@ export function RouteMap({
                         route={route}
                         distanceKm={displayDistanceKm}
                         estimatedMinutes={estimatedMinutes}
-                        minutesOverride={
-                            countingTime
-                                ? estimatedMinutes * travelProgress
-                                : null
-                        }
+                        minutesOverride={minutesOverride}
                         travelMode={travelMode}
                         distanceUnit={distanceUnit}
-                        comparison={
-                            showTiles
-                                ? {
-                                      text: frameLegend(comparisonFrame),
-                                      color: LANDMARK_COLOR,
-                                  }
-                                : null
-                        }
+                        comparison={comparisonLegend}
                     />
                 </div>
+                <RouteSeamBar
+                    route={route}
+                    distanceKm={displayDistanceKm}
+                    estimatedMinutes={estimatedMinutes}
+                    minutesOverride={minutesOverride}
+                    travelMode={travelMode}
+                    distanceUnit={distanceUnit}
+                    comparison={comparisonLegend}
+                    isRouteLoading={isRouteLoading}
+                />
             </CardContent>
         </Card>
     );

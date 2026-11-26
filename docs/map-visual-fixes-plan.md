@@ -289,7 +289,7 @@ In `src/components/RouteMap.jsx`:
 - The lead-in can be cancelled with Stop; the trip does not start.
 - The route distance pill is hidden for the duration of the trip.
 - Reduced motion: no chase; the traveler is placed at the end and the overlay shows the full estimate.
-- Mobile 390×844: the marker is never hidden behind the top-left actions or the bottom-left overlay.
+- Mobile 390×844: the marker is never hidden behind the top-left actions; the route summary is docked below the canvas instead of floating over it (see mobile-seam-bar-plan.md).
 
 ### Notes
 
@@ -395,14 +395,14 @@ Run after every task, at minimum after tasks 1, 3, 6, 7, and 8.
 | Scenario | Expected |
 | --- | --- |
 | Fresh load, no location | Neutral world view, "Set your location" banner, no action buttons, no overlap |
-| Location set, type `9 km` | Route draws, amber tiles visible above the route, overlay legend row, boundary dots |
+| Location set, type `9 km` | Route draws, amber tiles visible above the route, legend row in the summary (card on desktop, seam bar on mobile), boundary dots |
 | Type `2 km` then "Somewhere this far" | Ring + picked place both framed, label not clipped |
 | Click a ladder row | Camera flies to the landmark, route/labels dim together, pill shows the name + distance |
 | Back to route | Returns to the route, tiles for the selected frame, row stays pressed |
 | Travel (walk and drive) | Camera eases into a chase view, marker leads the frame, route label hidden, clock compact, settles back at the end |
 | Route mode with free-text places | Route renders; if no frames exist, no tiles and no legend (no empty card row) |
 | Reduced motion (`prefers-reduced-motion: reduce`) | No fits/flights/draw animation; travel jumps to end; no count |
-| Mobile 390×844 | Map 40vh; ≤2 controls, 40 px tall; pills truncate; no overlap with banner or overlay |
+| Mobile 390×844 | Map 40vh minus the seam bar; ≤2 controls, 40 px tall; pills truncate; no overlap with the banner |
 | Keyboard only | Tab through ladder rows and map actions; focus visible; Enter/Space activate; Back reachable |
 | Production preview (`npm run build && npm run preview`) | Task 1's layer fix holds on a fresh mount |
 
