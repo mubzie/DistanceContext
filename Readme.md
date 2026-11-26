@@ -69,21 +69,20 @@ The deployed geocoder proxy accepts an optional `NOMINATIM_CONTACT` environment 
 - Route suggestions bucketed across 3 distance ranges, with closest matches highlighted
 - Free-text start/end places (any city or area) resolved via Nominatim when not in the nearby list
 - **Anchors** — pin routes you already know (Home → Work, the school run) and every distance gets framed against them: *"12 km is like doing your Home → Work route twice"*
-- **Landmark framing** — verified Lagos crossing spans (Third Mainland Bridge, Eko Bridge) fill in when you have no anchors of your own
+- **Landmark framing** — verified Lagos crossing spans (Third Mainland Bridge, Eko Bridge, Ikorodu Road) fill in when you have no anchors of your own
 - **Distance ladder** — up to three framings at once, closest match first
 - Rich map interactions: pulsing location dot, distance radius ring, animated route drawing with glow trail, dashed straight-line comparison, marker bounce, fly-to/fit-bounds
-- Skeleton loaders and a map overlay card (route name, distance, time)
+- Skeleton loaders and a route summary (route name, distance, time) — a floating card over the map on desktop, docked in a seam bar under it on mobile
 - Mode, travel mode, and distance unit persisted to `localStorage`
 - Responsive layout — stacked on mobile, side-by-side on desktop
 
 ## Project Status
 
-🟢 Functional, deployed, and actively developed. Build passes (`vite build`, ~13s, 1,976 modules) and the unit suite is green (`npm test`, 179 tests).
+🟢 Functional, deployed, and actively developed. Build passes (`vite build`, ~13s, 1,980 modules) and the unit suite is green (`npm test`, 218 tests).
 
 ### Known gaps
 
-- **No lint/format scripts** — `dev`, `build`, `preview`, `test`, `test:watch` are the only scripts in `package.json`.
-- **No CI** — tests only run when someone runs them locally.
+- **No lint/format scripts** — `dev`, `build`, `preview`, `test`, `test:watch` are the only scripts in `package.json`; CI runs `npm test` and `npm run build` via GitHub Actions.
 - **Bundle size** — MapLibre is heavy and the map is already lazy-loaded, but its chunk is still ~1.08 MB (~296 kB gzipped); the static South-West places chunk is ~1.02 MB (~135 kB gzipped) and now loads only for users in the region.
 - **Landmark spans cover Lagos only** — and only two crossings. Anything that can't be measured from real OSM geometry is left out rather than approximated (see the exclusions documented in `src/data/landmarks.js`).
 - **Straight-line vs road distance** — anchors and landmark spans are straight-line (matching "Base route"); the road distance comes from OSRM. They can differ meaningfully.
