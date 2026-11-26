@@ -28,12 +28,6 @@ const speedByMode = {
 };
 
 const LAGOS_CENTER = { lat: 6.5244, lng: 3.3792 };
-
-// Within 50 km of central Lagos AND within Lagos State (NG-LA), the curated
-// place index is a valid stand-in for live nearby data. Farther away or in
-// neighboring states (e.g. Ogun State), it would present Lagos routes as
-// "nearby context" for places it isn't, so the fallback is strictly gated.
-const LAGOS_FALLBACK_RADIUS_KM = 50;
 const PREFS_KEY = "dc_prefs";
 
 // Local-context guardrail: routes between places farther apart than this are

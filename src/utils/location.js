@@ -44,7 +44,13 @@ export function regionFromAddress(address) {
     };
 }
 
+export const LAGOS_FALLBACK_RADIUS_KM = 50;
+
 export function shouldUseLagosFallback({ state, stateCode, distanceKm } = {}) {
     const inLagos = stateCode === "NG-LA" || state === "Lagos State";
-    return inLagos && Number.isFinite(distanceKm) && distanceKm <= 50;
+    return (
+        inLagos &&
+        Number.isFinite(distanceKm) &&
+        distanceKm <= LAGOS_FALLBACK_RADIUS_KM
+    );
 }
