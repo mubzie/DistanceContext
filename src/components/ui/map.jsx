@@ -770,9 +770,9 @@ function MapControls({
         const container = map?.getContainer();
         if (!container) return;
         if (document.fullscreenElement) {
-            document.exitFullscreen();
+            document.exitFullscreen?.()?.catch?.(() => {});
         } else {
-            container.requestFullscreen();
+            container.requestFullscreen?.()?.catch?.(() => {});
         }
     }, [map]);
 
@@ -1038,7 +1038,7 @@ function MapRoute({
         map.setPaintProperty(layerId, "line-color", color);
         map.setPaintProperty(layerId, "line-width", width);
         map.setPaintProperty(layerId, "line-opacity", opacity);
-        map.setPaintProperty(layerId, "line-dasharray", dashArray);
+        map.setPaintProperty(layerId, "line-dasharray", dashArray ?? null);
     }, [isLoaded, map, layerId, color, width, opacity, dashArray]);
 
     // Handle click and hover events

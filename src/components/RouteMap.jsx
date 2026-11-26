@@ -81,15 +81,17 @@ function frameChord(frame) {
 const NEUTRAL_CENTER = [0, 0];
 const NEUTRAL_ZOOM = 2;
 const REGION_ZOOM = 9;
+const MAX_RING_RADIUS_KM = 2000;
 
 function circleGeoJSON(lat, lng, radiusKm, points = 64) {
     const coords = [];
     const R = 6371;
+    const effectiveRadiusKm = Math.min(Math.max(radiusKm, 0), MAX_RING_RADIUS_KM);
     for (let i = 0; i <= points; i++) {
         const bearing = (i / points) * 2 * Math.PI;
         const lat1 = (lat * Math.PI) / 180;
         const lng1 = (lng * Math.PI) / 180;
-        const d = radiusKm / R;
+        const d = effectiveRadiusKm / R;
         const lat2 = Math.asin(
             Math.sin(lat1) * Math.cos(d) +
                 Math.cos(lat1) * Math.sin(d) * Math.cos(bearing),
@@ -920,13 +922,16 @@ export function RouteMap({
                                     longitude={route.startCoords[1]}
                                     latitude={route.startCoords[0]}
                                 >
-                                    <MarkerContent
-                                        aria-label={route.start}
-                                        style={{ opacity: contextOpacity }}
-                                    >
-                                        <div
-                                            className={`${markerClass} bg-foreground`}
-                                        />
+                                    <MarkerContent style={{ opacity: contextOpacity }}>
+                                        <button
+                                            type="button"
+                                            aria-label={route.start}
+                                            className="block cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                                        >
+                                            <div
+                                                className={`${markerClass} bg-foreground`}
+                                            />
+                                        </button>
                                     </MarkerContent>
                                     <MarkerPopup>{route.start}</MarkerPopup>
                                 </MapMarker>
@@ -934,13 +939,16 @@ export function RouteMap({
                                     longitude={route.endCoords[1]}
                                     latitude={route.endCoords[0]}
                                 >
-                                    <MarkerContent
-                                        aria-label={route.end}
-                                        style={{ opacity: contextOpacity }}
-                                    >
-                                        <div
-                                            className={`${markerClass} bg-foreground`}
-                                        />
+                                    <MarkerContent style={{ opacity: contextOpacity }}>
+                                        <button
+                                            type="button"
+                                            aria-label={route.end}
+                                            className="block cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                                        >
+                                            <div
+                                                className={`${markerClass} bg-foreground`}
+                                            />
+                                        </button>
                                     </MarkerContent>
                                     <MarkerPopup>{route.end}</MarkerPopup>
                                 </MapMarker>
@@ -951,11 +959,15 @@ export function RouteMap({
                                     longitude={userLocation.lng}
                                     latitude={userLocation.lat}
                                 >
-                                    <MarkerContent aria-label="You are here">
-                                        <div className="relative">
+                                    <MarkerContent>
+                                        <button
+                                            type="button"
+                                            aria-label="You are here"
+                                            className="relative block cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                                        >
                                             <div className="absolute inset-0 h-4 w-4 rounded-full animate-pulse-soft motion-reduce:animate-none" />
                                             <div className="relative h-4 w-4 rounded-full border-2 border-white bg-map-accent shadow-lg ring-2 ring-map-accent/50" />
-                                        </div>
+                                        </button>
                                     </MarkerContent>
                                     <MarkerPopup>You are here</MarkerPopup>
                                 </MapMarker>
@@ -1153,11 +1165,12 @@ function FitDistanceRing({ location, radiusKm, delay = 350, include = null }) {
         const timer = setTimeout(() => {
             const lat = location.lat;
             const lng = location.lng;
-            const dLat = radiusKm / 111.32;
-            const dLng =
-                radiusKm / (111.32 * Math.cos((lat * Math.PI) / 180));
-            const sw = [lng - dLng, lat - dLat];
-            const ne = [lng + dLng, lat + dLat];
+            const fitRadiusKm = Math.min(radiusKm, MAX_RING_RADIUS_KM);
+            const dLat = fitRadiusKm / 111.32;
+            const cosLat = Math.max(0.1, Math.cos((lat * Math.PI) / 180));
+            const dLng = fitRadiusKm / (111.32 * cosLat);
+            const sw = [lng - dLng, Math.max(-85, lat - dLat)];
+            const ne = [lng + dLng, Math.min(85, lat + dLat)];
             if (include) {
                 const incLng = Number(include.lng);
                 const incLat = Number(include.lat);
