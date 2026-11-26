@@ -21,7 +21,6 @@ export function ContextSentence({ summary, route }) {
 }
 
 export function ContextMetrics({
-    summary,
     routeDistanceKm,
     displayDistanceKm,
     baseDistanceKm,
@@ -94,7 +93,7 @@ export function ContextMetrics({
 
 function MetricCard({ icon, label, children }) {
     return (
-        <div className="flex flex-col gap-2 rounded-lg bg-card p-5 shadow-[0_0_0_1px_rgba(0,0,0,0.1)]">
+        <div className="flex flex-col gap-2 rounded-lg bg-card p-5 ring-1 ring-border">
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 {icon}
                 <span>{label}</span>

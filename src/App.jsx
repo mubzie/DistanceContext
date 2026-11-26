@@ -75,7 +75,6 @@ export default function App() {
                             onFocusFrame={onFocusFrame}
                         />
                         <ContextMetrics
-                            summary={context.summary}
                             routeDistanceKm={context.routeDistanceKm}
                             displayDistanceKm={context.displayDistanceKm}
                             baseDistanceKm={context.baseDistanceKm}
