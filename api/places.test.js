@@ -212,4 +212,40 @@ describe("api/places handler", () => {
 
         expect(_rateBucketCountForTest()).toBeLessThanOrEqual(2000);
     });
+
+    it("rejects Overpass 200 OK timeout remarks without caching", async () => {
+        globalThis.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                elements: [],
+                remark: 'runtime error: Query timed out in "query" at line 1 after 15 seconds.',
+            }),
+        });
+
+        const res = mockResponse();
+        await handler({ method: "GET", query: { lat: "6.84", lng: "3.64" } }, res);
+
+        expect(res.statusCode).toBe(504);
+        expect(res.body.code).toBe("TIMEOUT");
+        expect(res.headers["cache-control"]).toBeUndefined();
+    });
+
+    it("rejects Overpass 200 OK runtime error remarks even with partial elements", async () => {
+        globalThis.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                elements: [{ type: "node", id: 1, tags: { name: "Partial" } }],
+                remark: "runtime error: Query ran out of memory in \"query\".",
+            }),
+        });
+
+        const res = mockResponse();
+        await handler({ method: "GET", query: { lat: "6.84", lng: "3.64" } }, res);
+
+        expect(res.statusCode).toBe(502);
+        expect(res.body.code).toBe("UPSTREAM_ERROR");
+        expect(res.headers["cache-control"]).toBeUndefined();
+    });
 });

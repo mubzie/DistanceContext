@@ -84,14 +84,26 @@ export function pickForwardLabel(result) {
     return result?.display_name?.split(",")[0]?.trim() || "";
 }
 
+function geocodeBaseOrigin() {
+    return typeof window !== "undefined"
+        ? window.location.origin
+        : "http://localhost";
+}
+
+function roundCoord(value, decimals) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return String(value);
+    return num.toFixed(decimals);
+}
+
 export async function reverseGeocode(lat, lng, options = {}) {
     const signal =
         options?.signal ??
         (options instanceof AbortSignal ? options : undefined);
-    const url = new URL(GEOCODE_ENDPOINT, window.location.origin);
+    const url = new URL(GEOCODE_ENDPOINT, geocodeBaseOrigin());
     url.searchParams.set("mode", "reverse");
-    url.searchParams.set("lat", lat);
-    url.searchParams.set("lon", lng);
+    url.searchParams.set("lat", roundCoord(lat, 4));
+    url.searchParams.set("lon", roundCoord(lng, 4));
     const data = await requestGeocoder(url, signal);
     const parsedLat = Number(data?.lat);
     const parsedLng = Number(data?.lon);
@@ -122,7 +134,13 @@ export async function reverseGeocode(lat, lng, options = {}) {
 const VIEWBOX_DEGREES = 2;
 
 export function locationViewbox(lat, lng) {
-    return `${lng - VIEWBOX_DEGREES},${lat + VIEWBOX_DEGREES},${lng + VIEWBOX_DEGREES},${lat - VIEWBOX_DEGREES}`;
+    const roundedLat = Math.round(Number(lat) * 100) / 100;
+    const roundedLng = Math.round(Number(lng) * 100) / 100;
+    const left = Math.max(-180, roundedLng - VIEWBOX_DEGREES).toFixed(2);
+    const top = Math.min(90, roundedLat + VIEWBOX_DEGREES).toFixed(2);
+    const right = Math.min(180, roundedLng + VIEWBOX_DEGREES).toFixed(2);
+    const bottom = Math.max(-90, roundedLat - VIEWBOX_DEGREES).toFixed(2);
+    return `${left},${top},${right},${bottom}`;
 }
 
 // Top candidate per Nominatim's own ranking (used by the location search bar).
@@ -138,7 +156,7 @@ export async function geocodeCandidates(query, options = {}) {
     const knownLocation = findKnownLocation(query);
     if (knownLocation) return [knownLocation];
 
-    const url = new URL(GEOCODE_ENDPOINT, window.location.origin);
+    const url = new URL(GEOCODE_ENDPOINT, geocodeBaseOrigin());
     url.searchParams.set("mode", "search");
     url.searchParams.set("q", query);
     if (viewbox) url.searchParams.set("viewbox", viewbox);

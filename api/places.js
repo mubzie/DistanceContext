@@ -170,6 +170,26 @@ export default async function handler(req, res) {
             });
         }
 
+        // Overpass returns HTTP 200 with a `remark` string when its internal
+        // query timeout or memory limit fires; refuse to cache these for 24h.
+        const remark = typeof data.remark === "string" ? data.remark.trim() : "";
+        if (
+            remark &&
+            (/runtime error|timed\s*out|out of memory/i.test(remark) ||
+                data.elements.length === 0)
+        ) {
+            if (/timed?\s*out/i.test(remark)) {
+                return sendJson(res, 504, {
+                    code: "TIMEOUT",
+                    error: "Nearby search took too long. Try again.",
+                });
+            }
+            return sendJson(res, 502, {
+                code: "UPSTREAM_ERROR",
+                error: "Nearby places are temporarily unavailable.",
+            });
+        }
+
         return sendJson(
             res,
             200,
