@@ -36,7 +36,13 @@ import {
     ComboboxItem,
 } from "./ui/combobox";
 import { AnchorLadder } from "./AnchorLadder";
-import { iconActionClasses, textActionClasses } from "../lib/actionStyles";
+import { LocationNoticeCard } from "./LocationNoticeCard";
+import {
+    compactGhostActionClasses,
+    compactSolidActionClasses,
+    iconActionClasses,
+    textActionClasses,
+} from "../lib/actionStyles";
 import { formatAccuracy, WARN_ACCURACY_M } from "../utils/location";
 
 const MIN_PLACES = 2;
@@ -194,71 +200,35 @@ export function DistanceInput({
                     : "Your browser only has an approximate location. Enable precise location or set it manually.";
 
             return (
-                <div className="flex w-full flex-col gap-1.5 text-sm text-muted-foreground">
-                    <div className="flex items-center gap-2">
-                        <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>Approximate location</span>
-                        {accuracyMeters != null && (
-                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                                {formattedAcc}
-                            </span>
-                        )}
-                    </div>
-                    <p className="text-xs leading-5 text-muted-foreground">
-                        {warningCopy}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-3">
-                        <button
-                            type="button"
-                            onClick={requestLocation}
-                            className={textActionClasses}
-                        >
-                            Retry
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setShowLocationSearch(true)}
-                            className={textActionClasses}
-                        >
-                            Set manually
-                        </button>
-                    </div>
-                </div>
+                <LocationNoticeCard
+                    title="Approximate location"
+                    badge={accuracyMeters != null ? formattedAcc : null}
+                    message={warningCopy}
+                    onRetry={requestLocation}
+                    onSetManually={openLocationSearch}
+                />
             );
         }
 
         if (locationError && !hasLocation) {
             return (
-                <div className="flex w-full items-center justify-between gap-2 text-sm text-muted-foreground">
-                    <div className="flex items-center gap-2">
-                        <MapPin className="h-4 w-4 shrink-0" />
-                        <span>{locationError || "Location unavailable"}</span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        <button
-                            type="button"
-                            onClick={requestLocation}
-                            className={textActionClasses}
-                        >
-                            Try again
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setShowLocationSearch(true)}
-                            className={textActionClasses}
-                        >
-                            Set manually
-                        </button>
-                    </div>
-                </div>
+                <LocationNoticeCard
+                    title="Location unavailable"
+                    message={locationError}
+                    onRetry={requestLocation}
+                    retryLabel="Try again"
+                    onSetManually={openLocationSearch}
+                />
             );
         }
 
         return (
-            <div className="flex w-full flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-                <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-[4px] border border-border p-1 text-sm text-muted-foreground md:rounded-none md:border-0 md:p-0">
+                <div className="flex min-w-0 flex-1 items-center gap-1 md:gap-2">
                     <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{locationName || "Locating area…"}</span>
+                    <span className="min-w-0 truncate">
+                        {locationName || "Locating area…"}
+                    </span>
                     {locationSource === "manual" ? (
                         <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                             Manual
@@ -273,22 +243,26 @@ export function DistanceInput({
                         </span>
                     )}
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-3">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <button
                         type="button"
                         onClick={requestLocation}
                         aria-label="Refresh location"
-                        className={textActionClasses}
+                        className={`${compactGhostActionClasses} w-8 justify-center md:w-auto md:justify-start`}
                     >
-                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                        Refresh
+                        <RefreshCw className="size-3" aria-hidden="true" />
+                        <span className="hidden text-sm font-normal leading-5 md:inline">
+                            Refresh
+                        </span>
                     </button>
                     <button
                         type="button"
-                        onClick={() => setShowLocationSearch(true)}
-                        className={textActionClasses}
+                        onClick={openLocationSearch}
+                        className={compactSolidActionClasses}
                     >
-                        Change
+                        <span className="text-sm font-normal leading-5">
+                            Change
+                        </span>
                     </button>
                 </div>
             </div>
@@ -414,19 +388,23 @@ export function DistanceInput({
 
                 {renderLocationBar()}
 
-                <div className="flex items-center w-max justify-center rounded-full bg-muted p-1">
-                    <Tabs value={mode} onValueChange={setMode}>
-                        <TabsList className="bg-transparent p-0 h-auto [--card-spacing:0px]">
+                <div className="flex w-full items-center justify-center rounded-full bg-muted p-1 md:w-max">
+                    <Tabs
+                        value={mode}
+                        onValueChange={setMode}
+                        className="w-full md:w-auto"
+                    >
+                        <TabsList className="h-auto w-full bg-transparent p-0 md:w-fit [--card-spacing:0px]">
                             <TabsTrigger
                                 value="distance"
-                                className="flex items-center gap-2 rounded-full px-5 py-2.5 data-active:bg-background data-active:text-foreground data-active:shadow-sm text-muted-foreground"
+                                className="flex items-center gap-2 rounded-full px-2 py-2.5 data-active:bg-background data-active:text-foreground data-active:shadow-sm text-muted-foreground md:px-5"
                             >
                                 <Route className="h-4 w-4" />
                                 By Distance
                             </TabsTrigger>
                             <TabsTrigger
                                 value="route"
-                                className="flex items-center gap-2 rounded-full px-5 py-2.5 data-active:bg-background data-active:text-foreground data-active:shadow-sm text-muted-foreground"
+                                className="flex items-center gap-2 rounded-full px-2 py-2.5 data-active:bg-background data-active:text-foreground data-active:shadow-sm text-muted-foreground md:px-5"
                             >
                                 <MapPinned className="h-4 w-4" />
                                 By Route
