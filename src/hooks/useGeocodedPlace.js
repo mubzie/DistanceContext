@@ -37,6 +37,7 @@ export function useGeocodedPlace(value, nearbyPlaces, location, extraPlaces = []
         ]);
 
         if (local || !trimmed) {
+            requestIdRef.current += 1;
             setPlace(local?.place ?? null);
             setIsGeocoded(false);
             setLoading(false);
@@ -56,13 +57,23 @@ export function useGeocodedPlace(value, nearbyPlaces, location, extraPlaces = []
                 viewbox,
             })
                 .then((candidates) => {
-                    if (requestId !== requestIdRef.current) return;
+                    if (
+                        controller.signal.aborted ||
+                        requestId !== requestIdRef.current
+                    ) {
+                        return;
+                    }
                     const ranked = rankCandidates(candidates, location);
                     setPlace(ranked[0] ?? null);
                     setIsGeocoded(true);
                 })
                 .catch((err) => {
-                    if (requestId !== requestIdRef.current) return;
+                    if (
+                        controller.signal.aborted ||
+                        requestId !== requestIdRef.current
+                    ) {
+                        return;
+                    }
                     if (err.name !== "AbortError") {
                         setError(err.message);
                         setPlace(null);
@@ -70,7 +81,12 @@ export function useGeocodedPlace(value, nearbyPlaces, location, extraPlaces = []
                     }
                 })
                 .finally(() => {
-                    if (requestId === requestIdRef.current) setLoading(false);
+                    if (
+                        !controller.signal.aborted &&
+                        requestId === requestIdRef.current
+                    ) {
+                        setLoading(false);
+                    }
                 });
         }, DEBOUNCE_MS);
 

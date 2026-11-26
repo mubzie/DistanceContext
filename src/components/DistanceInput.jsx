@@ -91,14 +91,24 @@ export function DistanceInput({
     locationSource,
     accuracyMeters,
     requestLocation,
-    locationQuery,
-    setLocationQuery,
     locationSearchLoading,
     locationSearchError,
+    clearLocationSearchError,
     handleLocationSearch,
 }) {
     const [showLocationSearch, setShowLocationSearch] = useState(false);
     const [locationInput, setLocationInput] = useState("");
+
+    const openLocationSearch = () => {
+        clearLocationSearchError?.();
+        setShowLocationSearch(true);
+    };
+
+    const closeLocationSearch = () => {
+        setShowLocationSearch(false);
+        setLocationInput("");
+        clearLocationSearchError?.();
+    };
 
     const placeNames = useMemo(() => {
         return mergePlaceLists(nearbyPlaces ?? []).map((p) => p.name);
@@ -160,10 +170,7 @@ export function DistanceInput({
                         </button>
                         <button
                             type="button"
-                            onClick={() => {
-                                setShowLocationSearch(false);
-                                setLocationInput("");
-                            }}
+                            onClick={closeLocationSearch}
                             aria-label="Cancel location search"
                             className={iconActionClasses}
                         >

@@ -21,6 +21,7 @@ import {
     locationViewbox,
 } from "../utils/geocode";
 import { isUsableLocation, shouldUseLagosFallback } from "../utils/location";
+import { fetchOsrmRoute } from "../utils/routing";
 
 const speedByMode = {
     walking: 5,
@@ -49,6 +50,14 @@ function loadPrefs() {
     }
 }
 
+function savePrefs(prefs) {
+    try {
+        localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    } catch {
+        // Ignore: preferences degrade to session-only when storage is unavailable.
+    }
+}
+
 export function useDistanceContext() {
     const {
         location: geoLocation,
@@ -70,9 +79,10 @@ export function useDistanceContext() {
 
     const [locationName, setLocationName] = useState("");
     const [locationRegion, setLocationRegion] = useState(null);
-    const [locationQuery, setLocationQuery] = useState("");
     const [locationSearchLoading, setLocationSearchLoading] = useState(false);
     const [locationSearchError, setLocationSearchError] = useState(null);
+    const locationSearchIdRef = useRef(0);
+    const locationSearchAbortRef = useRef(null);
 
     const {
         places: remotePlaces,
@@ -152,10 +162,7 @@ export function useDistanceContext() {
     } = useAnchors();
 
     useEffect(() => {
-        localStorage.setItem(
-            PREFS_KEY,
-            JSON.stringify({ travelMode, distanceUnit }),
-        );
+        savePrefs({ travelMode, distanceUnit });
     }, [travelMode, distanceUnit]);
 
     useEffect(() => {
@@ -207,21 +214,37 @@ export function useDistanceContext() {
         setCustomEnd("");
     }, [activeLocation?.lat, activeLocation?.lng]);
 
+    useEffect(() => {
+        return () => {
+            locationSearchAbortRef.current?.abort();
+        };
+    }, []);
+
+    const clearLocationSearchError = useCallback(() => {
+        setLocationSearchError(null);
+    }, []);
+
     const handleLocationSearch = useCallback(
         async (query) => {
             const trimmed = query.trim();
             if (!trimmed) return false;
+
+            const requestId = ++locationSearchIdRef.current;
+            locationSearchAbortRef.current?.abort();
+            const controller = new AbortController();
+            locationSearchAbortRef.current = controller;
+
             setLocationSearchLoading(true);
             setLocationSearchError(null);
             try {
                 const applyLocal = (place) => {
+                    if (requestId !== locationSearchIdRef.current) return false;
                     setManualLocation(place.lat, place.lng);
                     setLocationName(place.name);
                     setLocationRegion({
                         state: place.state ?? null,
                         stateCode: place.stateCode ?? null,
                     });
-                    setLocationQuery("");
                     return true;
                 };
 
@@ -236,19 +259,31 @@ export function useDistanceContext() {
 
                 const searchAnchor = geoLocation ?? activeLocation;
                 const result = await forwardGeocode(trimmed, {
+                    signal: controller.signal,
                     viewbox: searchAnchor
                         ? locationViewbox(searchAnchor.lat, searchAnchor.lng)
                         : undefined,
                 });
                 return applyLocal(result);
             } catch (err) {
+                if (
+                    err?.name === "AbortError" ||
+                    requestId !== locationSearchIdRef.current
+                ) {
+                    return false;
+                }
                 setLocationSearchError(
                     err.message ||
                         "Location search is unavailable. Check your connection and try again.",
                 );
                 return false;
             } finally {
-                setLocationSearchLoading(false);
+                if (requestId === locationSearchIdRef.current) {
+                    setLocationSearchLoading(false);
+                    if (locationSearchAbortRef.current === controller) {
+                        locationSearchAbortRef.current = null;
+                    }
+                }
             }
         },
         [
@@ -387,7 +422,7 @@ export function useDistanceContext() {
             );
             return currentDelta < bestDelta ? pair : best;
         });
-    }, [mode, startPlace, endPlace, placePairs, routeDistanceKm]);
+    }, [mode, routeTooFar, startPlace, endPlace, placePairs, routeDistanceKm]);
 
     const routeSuggestions = useMemo(() => {
         if (!placePairs.length) return [];
@@ -506,6 +541,11 @@ export function useDistanceContext() {
 
     useEffect(() => {
         if (!routeKey || !mapRoute?.startCoords || !mapRoute?.endCoords) {
+            if (abortRef.current) {
+                abortRef.current.abort();
+                abortRef.current = null;
+            }
+            setIsRouteLoading(false);
             setActualRouteCoords(null);
             setActualRouteKm(null);
             return;
@@ -516,41 +556,45 @@ export function useDistanceContext() {
         setActualRouteCoords(null);
         setActualRouteKm(null);
 
-        const startLng = mapRoute.startCoords[1];
-        const startLat = mapRoute.startCoords[0];
-        const endLng = mapRoute.endCoords[1];
-        const endLat = mapRoute.endCoords[0];
-
         if (abortRef.current) abortRef.current.abort();
         const controller = new AbortController();
         abortRef.current = controller;
 
         setIsRouteLoading(true);
 
-        fetch(
-            `https://router.project-osrm.org/route/v1/${osrmProfile}/${startLng},${startLat}%3B${endLng},${endLat}?overview=full&geometries=geojson&alternatives=false`,
-            { signal: controller.signal },
-        )
-            .then((res) => res.json())
-            .then((data) => {
-                if (data.code === "Ok" && data.routes?.length > 0) {
-                    const osrmRoute = data.routes[0];
-                    setActualRouteCoords(osrmRoute.geometry.coordinates);
-                    setActualRouteKm(osrmRoute.distance / 1000);
+        fetchOsrmRoute(osrmProfile, mapRoute.startCoords, mapRoute.endCoords, {
+            signal: controller.signal,
+        })
+            .then((result) => {
+                if (abortRef.current !== controller) return;
+                if (result) {
+                    setActualRouteCoords(result.coords);
+                    setActualRouteKm(result.distanceKm);
                 } else {
                     setActualRouteCoords(null);
                     setActualRouteKm(null);
                 }
             })
             .catch((err) => {
-                if (err.name !== "AbortError") {
+                if (abortRef.current !== controller) return;
+                if (err?.name !== "AbortError") {
                     setActualRouteCoords(null);
                     setActualRouteKm(null);
                 }
             })
             .finally(() => {
-                setIsRouteLoading(false);
+                if (abortRef.current === controller) {
+                    abortRef.current = null;
+                    setIsRouteLoading(false);
+                }
             });
+
+        return () => {
+            controller.abort();
+            if (abortRef.current === controller) {
+                abortRef.current = null;
+            }
+        };
         // Deps are the stable pair key + profile; `mapRoute` is derived from the
         // same coordinates, so this closure is always current when it runs.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -597,10 +641,9 @@ export function useDistanceContext() {
         retryPlaces,
 
         locationName,
-        locationQuery,
-        setLocationQuery,
         locationSearchLoading,
         locationSearchError,
+        clearLocationSearchError,
         handleLocationSearch,
 
         routeSuggestions,
