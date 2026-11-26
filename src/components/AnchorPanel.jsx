@@ -38,6 +38,10 @@ export function AnchorPanel({
     const [draft, setDraft] = useState("");
     const [notice, setNotice] = useState(null);
 
+    const activeEditingId = anchors.some((anchor) => anchor.id === editingId)
+        ? editingId
+        : null;
+
     const handlePin = () => {
         const result = pinCurrentRoute?.();
         // Success needs no notice: the new row is the feedback. `canAdd` is not
@@ -51,9 +55,14 @@ export function AnchorPanel({
         setNotice(null);
     };
 
+    const cancelRename = () => {
+        setEditingId(null);
+    };
+
     const commitRename = (event) => {
         event.preventDefault();
-        renameAnchor?.(editingId, draft);
+        if (!activeEditingId) return;
+        renameAnchor?.(activeEditingId, draft);
         setEditingId(null);
     };
 
@@ -102,10 +111,10 @@ export function AnchorPanel({
                                 key={anchor.id}
                                 className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3"
                             >
-                                {editingId === anchor.id ? (
+                                {activeEditingId === anchor.id ? (
                                     <form
                                         onSubmit={commitRename}
-                                        className="flex flex-1 items-center gap-3"
+                                        className="flex flex-1 items-center gap-2"
                                     >
                                         <label
                                             htmlFor={`anchor-label-${anchor.id}`}
@@ -117,6 +126,13 @@ export function AnchorPanel({
                                             id={`anchor-label-${anchor.id}`}
                                             value={draft}
                                             onValueChange={setDraft}
+                                            maxLength={80}
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Escape") {
+                                                    e.preventDefault();
+                                                    cancelRename();
+                                                }
+                                            }}
                                             autoFocus
                                         />
                                         <button
@@ -125,6 +141,17 @@ export function AnchorPanel({
                                             aria-label={`Save name for ${anchor.label}`}
                                         >
                                             <Check
+                                                className="h-4 w-4"
+                                                aria-hidden="true"
+                                            />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={cancelRename}
+                                            className={iconActionClasses}
+                                            aria-label={`Cancel renaming ${anchor.label}`}
+                                        >
+                                            <X
                                                 className="h-4 w-4"
                                                 aria-hidden="true"
                                             />
