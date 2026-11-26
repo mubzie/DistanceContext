@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGeolocation } from "./useGeolocation";
 import { useNearbyPlaces } from "./useNearbyPlaces";
-import { useSouthWestPlaces } from "./useSouthWestPlaces";
+import {
+    loadSouthWestPlaces,
+    useSouthWestPlaces,
+} from "./useSouthWestPlaces";
 import { useGeocodedPlace } from "./useGeocodedPlace";
 import { useAnchors } from "./useAnchors";
 import {
@@ -20,6 +23,8 @@ import {
     forwardGeocode,
     locationViewbox,
 } from "../utils/geocode";
+import { findKnownLocation } from "../data/knownLocations";
+import { findStaticPlace as findStaticPlaceInDataset } from "../utils/staticPlaces";
 import { isUsableLocation, shouldUseLagosFallback } from "../utils/location";
 import { fetchOsrmRoute } from "../utils/routing";
 
@@ -144,6 +149,7 @@ export function useDistanceContext() {
     const [travelMode, setTravelMode] = useState(saved.travelMode ?? "walking");
     const [customStart, setCustomStart] = useState("");
     const [customEnd, setCustomEnd] = useState("");
+    const [selectedAnchor, setSelectedAnchor] = useState(null);
 
     // Session-only: suggestions are a first-run affordance. Once the user
     // enters a distance or picks a suggestion, they never come back until a
@@ -210,9 +216,29 @@ export function useDistanceContext() {
     }, [activeLocation?.lat, activeLocation?.lng, locationSource]);
 
     useEffect(() => {
+        setSelectedAnchor(null);
         setCustomStart("");
         setCustomEnd("");
     }, [activeLocation?.lat, activeLocation?.lng]);
+
+    const updateCustomStart = useCallback((value) => {
+        setSelectedAnchor(null);
+        setCustomStart(value);
+    }, []);
+
+    const updateCustomEnd = useCallback((value) => {
+        setSelectedAnchor(null);
+        setCustomEnd(value);
+    }, []);
+
+    const selectAnchorRoute = useCallback((anchor) => {
+        if (!anchor?.a || !anchor?.b) return;
+        setSelectedAnchor(anchor);
+        setHasStartedContext(true);
+        setMode("route");
+        setCustomStart(anchor.a.name);
+        setCustomEnd(anchor.b.name);
+    }, []);
 
     useEffect(() => {
         return () => {
@@ -251,6 +277,9 @@ export function useDistanceContext() {
                 // Local settlements beat Nominatim POIs: "Ogijo" is a
                 // settlement in the static dataset, while Nominatim's top
                 // matches are Ogijo-named POIs addressed to Itamaga village.
+                const knownLocation = findKnownLocation(trimmed);
+                if (knownLocation) return applyLocal(knownLocation);
+
                 const staticMatch = findStaticPlace(trimmed);
                 if (staticMatch) return applyLocal(staticMatch);
 
@@ -258,6 +287,24 @@ export function useDistanceContext() {
                 if (localMatch) return applyLocal(localMatch.place);
 
                 const searchAnchor = geoLocation ?? activeLocation;
+                try {
+                    const staticDataset = await loadSouthWestPlaces();
+                    if (
+                        controller.signal.aborted ||
+                        requestId !== locationSearchIdRef.current
+                    ) {
+                        return false;
+                    }
+                    const lazyStaticMatch = findStaticPlaceInDataset(
+                        staticDataset,
+                        trimmed,
+                        searchAnchor,
+                    );
+                    if (lazyStaticMatch) return applyLocal(lazyStaticMatch);
+                } catch {
+                    // Static dataset failed to load; continue to live geocoding.
+                }
+
                 const result = await forwardGeocode(trimmed, {
                     signal: controller.signal,
                     viewbox: searchAnchor
@@ -325,6 +372,14 @@ export function useDistanceContext() {
     // city or area. The curated index is only consulted when the user is in
     // its region (the Lagos fallback is active).
     const curatedPlaces = useLagosCurated ? LAGOS_PLACES : [];
+    const anchorEndpoints = useMemo(
+        () => anchors.flatMap((anchor) => [anchor.a, anchor.b]),
+        [anchors],
+    );
+    const extraPlaces = useMemo(
+        () => [...curatedPlaces, ...anchorEndpoints],
+        [curatedPlaces, anchorEndpoints],
+    );
     const {
         place: startPlace,
         loading: startPlaceLoading,
@@ -335,7 +390,7 @@ export function useDistanceContext() {
         customStart,
         nearbyPlaces,
         activeLocation,
-        curatedPlaces,
+        extraPlaces,
     );
     const {
         place: endPlace,
@@ -343,20 +398,30 @@ export function useDistanceContext() {
         error: endPlaceError,
         isGeocoded: endIsGeocoded,
         outsideArea: endOutsideArea,
-    } = useGeocodedPlace(customEnd, nearbyPlaces, activeLocation, curatedPlaces);
+    } = useGeocodedPlace(customEnd, nearbyPlaces, activeLocation, extraPlaces);
+
+    const activeSelectedAnchor =
+        selectedAnchor &&
+        mode === "route" &&
+        customStart === selectedAnchor.a.name &&
+        customEnd === selectedAnchor.b.name
+            ? selectedAnchor
+            : null;
+    const resolvedStartPlace = activeSelectedAnchor?.a ?? startPlace;
+    const resolvedEndPlace = activeSelectedAnchor?.b ?? endPlace;
 
     const routeDistanceKm = useMemo(() => {
         if (mode === "route") {
-            if (startPlace && endPlace) {
+            if (resolvedStartPlace && resolvedEndPlace) {
                 return haversineDistanceKm(
-                    [startPlace.lat, startPlace.lng],
-                    [endPlace.lat, endPlace.lng],
+                    [resolvedStartPlace.lat, resolvedStartPlace.lng],
+                    [resolvedEndPlace.lat, resolvedEndPlace.lng],
                 );
             }
             return 0;
         }
         return toKilometers(Number(distanceValue) || 0, distanceUnit);
-    }, [mode, startPlace, endPlace, distanceValue, distanceUnit]);
+    }, [mode, resolvedStartPlace, resolvedEndPlace, distanceValue, distanceUnit]);
 
     // Anchors frame the entered distance against routes the user already knows.
     // They are compared as straight-line spans (the same measure routeDistanceKm
@@ -387,22 +452,22 @@ export function useDistanceContext() {
     // and no summary/map route is produced; the input shows the reason.
     const routeTooFar =
         mode === "route" &&
-        startPlace &&
-        endPlace &&
+        resolvedStartPlace &&
+        resolvedEndPlace &&
         routeDistanceKm > MAX_ROUTE_KM;
 
     const contextualRoute = useMemo(() => {
         if (mode === "route") {
             if (routeTooFar) return null;
-            if (startPlace && endPlace) {
+            if (resolvedStartPlace && resolvedEndPlace) {
                 return {
-                    start: startPlace.name,
-                    end: endPlace.name,
-                    startCoords: [startPlace.lat, startPlace.lng],
-                    endCoords: [endPlace.lat, endPlace.lng],
+                    start: resolvedStartPlace.name,
+                    end: resolvedEndPlace.name,
+                    startCoords: [resolvedStartPlace.lat, resolvedStartPlace.lng],
+                    endCoords: [resolvedEndPlace.lat, resolvedEndPlace.lng],
                     baseDistanceKm: haversineDistanceKm(
-                        [startPlace.lat, startPlace.lng],
-                        [endPlace.lat, endPlace.lng],
+                        [resolvedStartPlace.lat, resolvedStartPlace.lng],
+                        [resolvedEndPlace.lat, resolvedEndPlace.lng],
                     ),
                 };
             }
@@ -422,7 +487,14 @@ export function useDistanceContext() {
             );
             return currentDelta < bestDelta ? pair : best;
         });
-    }, [mode, routeTooFar, startPlace, endPlace, placePairs, routeDistanceKm]);
+    }, [
+        mode,
+        routeTooFar,
+        resolvedStartPlace,
+        resolvedEndPlace,
+        placePairs,
+        routeDistanceKm,
+    ]);
 
     const routeSuggestions = useMemo(() => {
         if (!placePairs.length) return [];
@@ -610,9 +682,10 @@ export function useDistanceContext() {
         travelMode,
         setTravelMode,
         customStart,
-        setCustomStart,
+        setCustomStart: updateCustomStart,
         customEnd,
-        setCustomEnd,
+        setCustomEnd: updateCustomEnd,
+        selectAnchorRoute,
         startPlaceLoading,
         startPlaceError,
         endPlaceLoading,

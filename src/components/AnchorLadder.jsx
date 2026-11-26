@@ -9,6 +9,7 @@ export function AnchorLadder({
     frames = [],
     distanceUnit,
     focusedFrameId = null,
+    viewingLandmark = false,
     onFocusFrame,
 }) {
     if (!frames.length) return null;
@@ -25,16 +26,17 @@ export function AnchorLadder({
                     frame.kind === "same"
                         ? "about the same length"
                         : `${frame.ladder} of this distance`;
+                const ariaLabel = selected
+                    ? viewingLandmark
+                        ? `${frame.anchor.label}, ${distance}, shown on the map. Hide`
+                        : `${frame.anchor.label}, ${distance}, active route comparison. Clear`
+                    : `Show ${frame.anchor.label}, ${distance}, ${comparison}`;
                 return (
                     <li key={frame.anchor.id}>
                         <button
                             type="button"
                             aria-pressed={selected}
-                            aria-label={
-                                selected
-                                    ? `${frame.anchor.label}, ${distance}, shown on the map. Hide`
-                                    : `Show ${frame.anchor.label}, ${distance}, ${comparison}`
-                            }
+                            aria-label={ariaLabel}
                             onClick={() =>
                                 onFocusFrame?.(selected ? null : frame)
                             }

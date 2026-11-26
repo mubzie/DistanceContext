@@ -85,6 +85,7 @@ export function DistanceInput({
     routeSuggestions,
     anchorFrames,
     focusedFrameId,
+    viewingLandmark,
     onFocusFrame,
     hasStartedContext,
     setHasStartedContext,
@@ -147,7 +148,7 @@ export function DistanceInput({
                         <Input
                             value={locationInput}
                             onChange={(e) => setLocationInput(e.target.value)}
-                            placeholder="Search for a city or area"
+                            placeholder="City or area"
                             aria-label="Search for a city or area"
                             onKeyDown={(e) => {
                                 if (e.key === "Enter") handleSearchSubmit();
@@ -414,7 +415,13 @@ export function DistanceInput({
                 </div>
 
                 <div className="grid w-full gap-4 md:grid-cols-2">
-                    <div className="space-y-2">
+                    <div
+                        className={
+                            mode === "route"
+                                ? "space-y-2 md:col-span-2"
+                                : "space-y-2"
+                        }
+                    >
                         <label
                             htmlFor="travel-mode"
                             className="text-sm font-medium text-foreground"
@@ -425,7 +432,7 @@ export function DistanceInput({
                             value={travelMode}
                             onValueChange={setTravelMode}
                         >
-                            <SelectTrigger id="travel-mode">
+                            <SelectTrigger id="travel-mode" className="w-full">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -478,7 +485,7 @@ export function DistanceInput({
                                     value={distanceUnit}
                                     onValueChange={setDistanceUnit}
                                 >
-                                    <SelectTrigger id="distance-unit">
+                                    <SelectTrigger id="distance-unit" className="w-full">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -491,7 +498,7 @@ export function DistanceInput({
                             </div>
                         </div>
                     ) : (
-                        <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid gap-3 sm:grid-cols-2 md:col-span-2">
                             <PlaceCombobox
                                 id="start-place"
                                 label="Start"
@@ -544,6 +551,7 @@ export function DistanceInput({
                                 frames={anchorFrames}
                                 distanceUnit={distanceUnit}
                                 focusedFrameId={focusedFrameId}
+                                viewingLandmark={viewingLandmark}
                                 onFocusFrame={onFocusFrame}
                             />
                         </div>

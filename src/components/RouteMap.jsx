@@ -137,7 +137,7 @@ function LineLabel({
             className="pointer-events-none cursor-default"
             style={style}
         >
-            <div className="flex items-center gap-2 rounded-full bg-background/90 px-2.5 py-1 text-xs font-semibold shadow-md backdrop-blur-md">
+            <div className="flex max-w-[calc(100vw-4rem)] items-center gap-1.5 rounded-full bg-background/90 px-2 py-0.5 text-[11px] font-semibold shadow-md backdrop-blur-md sm:max-w-none sm:gap-2 sm:px-2.5 sm:py-1 sm:text-xs">
                 <svg
                     width="16"
                     height="4"
@@ -157,7 +157,9 @@ function LineLabel({
                     />
                 </svg>
                 {label && (
-                    <span className="max-w-[9rem] truncate">{label}</span>
+                    <span className="max-w-[7rem] truncate sm:max-w-[9rem]">
+                        {label}
+                    </span>
                 )}
                 {srLabel && <span className="sr-only">{srLabel}</span>}
                 <span className="tabular-nums text-foreground shrink-0">
@@ -183,9 +185,11 @@ export function RouteMap({
     distanceUnit,
     focusedFrame = null,
     comparisonFrame = null,
+    onExitLandmark = null,
     nearbyPlaces = [],
 }) {
     const [animProgress, setAnimProgress] = useState(1);
+    const [straightLabelCollides, setStraightLabelCollides] = useState(false);
     // route: the trip owns the camera. landmark / ring / travel take it.
     // held: the user dragged during a trip, so nothing may pull the camera back.
     const [camera, setCamera] = useState("route");
@@ -651,7 +655,8 @@ export function RouteMap({
     const backToRoute = useCallback(() => {
         stopTravel();
         setRingPick(null);
-    }, [stopTravel]);
+        onExitLandmark?.();
+    }, [stopTravel, onExitLandmark]);
     const ringMiss =
         ringPick != null &&
         ringPick.deltaKm > Math.max(0.5, routeDistanceKm * 0.15);
@@ -738,6 +743,11 @@ export function RouteMap({
                         {camera === "travel" && (
                             <CancelFollowOnDrag onDrag={releaseFollow} />
                         )}
+                        <LabelCollisionCheck
+                            straightPos={straightLabelPos}
+                            routePos={!linesCoincide ? routeLabelPos : null}
+                            onCollideChange={setStraightLabelCollides}
+                        />
                         {/* The ring is mounted with the base layers, before the
                             route, so its fill sits under the road instead of on
                             top of it. Empty data draws nothing. */}
@@ -879,13 +889,15 @@ export function RouteMap({
                                     className="pointer-events-none"
                                 >
                                     <MarkerContent className="pointer-events-none cursor-default">
-                                        <span className="flex items-center gap-2 rounded-full bg-background/90 px-2.5 py-1 text-xs font-semibold text-foreground shadow-md backdrop-blur-md">
+                                        <span className="flex max-w-[calc(100vw-4rem)] items-center gap-1.5 rounded-full bg-background/90 px-2 py-0.5 text-[11px] font-semibold text-foreground shadow-md backdrop-blur-md sm:max-w-none sm:gap-2 sm:px-2.5 sm:py-1 sm:text-xs">
                                             <span
-                                                className="h-2 w-2 rounded-full bg-map-accent"
+                                                className="h-2 w-2 shrink-0 rounded-full bg-map-accent"
                                                 aria-hidden="true"
                                             />
-                                            {ringPick.place.name}
-                                            <span className="tabular-nums text-muted-foreground">
+                                            <span className="max-w-[7rem] truncate sm:max-w-[10rem]">
+                                                {ringPick.place.name}
+                                            </span>
+                                            <span className="shrink-0 tabular-nums text-muted-foreground">
                                                 {formatDistance(
                                                     ringPick.distanceKm,
                                                     distanceUnit,
@@ -897,7 +909,7 @@ export function RouteMap({
                                 </MapMarker>
                             </>
                         )}
-                        {straightLabelPos && !linesCoincide && (
+                        {straightLabelPos && !linesCoincide && !straightLabelCollides && (
                             <MapMarker
                                 longitude={straightLabelPos[0]}
                                 latitude={straightLabelPos[1]}
@@ -1008,7 +1020,7 @@ export function RouteMap({
                         </div>
                     )}
                     <div
-                        className={`absolute left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 ${
+                        className={`absolute left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 sm:gap-2 ${
                             !ringLocation && !route ? "top-16" : "top-3"
                         }`}
                     >
@@ -1018,7 +1030,7 @@ export function RouteMap({
                         {isTraveling ? (
                             <Button
                                 type="button"
-                                className="h-10 md:h-8 shadow-md"
+                                className="h-10 px-2.5 text-xs shadow-md sm:px-3 sm:text-sm md:h-8"
                                 aria-label={
                                     travelMode === "walking"
                                         ? "Stop walking this route"
@@ -1031,7 +1043,7 @@ export function RouteMap({
                         ) : showBack ? (
                             <Button
                                 type="button"
-                                className="h-10 md:h-8 shadow-md"
+                                className="h-10 px-2.5 text-xs shadow-md sm:px-3 sm:text-sm md:h-8"
                                 onClick={backToRoute}
                             >
                                 Back to route
@@ -1041,7 +1053,7 @@ export function RouteMap({
                                 {canTravel && (
                                     <Button
                                         type="button"
-                                        className="h-10 md:h-8 shadow-md"
+                                        className="h-10 gap-1 px-2.5 text-xs shadow-md sm:gap-1.5 sm:px-3 sm:text-sm md:h-8"
                                         onClick={startTravel}
                                     >
                                         {travelMode === "walking" ? (
@@ -1067,7 +1079,7 @@ export function RouteMap({
                                     <Button
                                         type="button"
                                         variant="outline"
-                                        className="h-10 md:h-8 bg-background/90 shadow-md"
+                                        className="h-10 bg-background/90 px-2.5 text-xs shadow-md sm:px-3 sm:text-sm md:h-8"
                                         onClick={spinRing}
                                     >
                                         Somewhere this far
@@ -1140,7 +1152,7 @@ function FitRouteBounds({ route, actualRouteCoords, nonce = 0 }) {
                     [maxLng + lngPad, maxLat + latPad],
                 ],
                 {
-                    padding: 40,
+                    padding: { top: 56, bottom: 52, left: 48, right: 56 },
                     maxZoom: 14,
                     animate: !reduceMotion,
                     duration: reduceMotion ? 0 : 1000,
@@ -1151,7 +1163,7 @@ function FitRouteBounds({ route, actualRouteCoords, nonce = 0 }) {
             const ne = [route.endCoords[1], route.endCoords[0]];
             const reduceMotion = prefersReducedMotion();
             map.fitBounds([sw, ne], {
-                padding: 40,
+                padding: { top: 56, bottom: 52, left: 48, right: 56 },
                 maxZoom: 14,
                 animate: !reduceMotion,
                 duration: reduceMotion ? 0 : 1000,
@@ -1275,7 +1287,7 @@ function FitPositions({ positions }) {
                 [maxLng, maxLat],
             ],
             {
-                padding: 64,
+                padding: { top: 64, bottom: 60, left: 64, right: 64 },
                 maxZoom: 14,
                 animate: !reduceMotion,
                 duration: reduceMotion ? 0 : 800,
@@ -1310,6 +1322,51 @@ function CancelFollowOnDrag({ onDrag }) {
         map.on("dragstart", stop);
         return () => map.off("dragstart", stop);
     }, [map, isLoaded, onDrag]);
+
+    return null;
+}
+
+function LabelCollisionCheck({ straightPos, routePos, onCollideChange }) {
+    const { map, isLoaded } = useMap();
+    const sLng = straightPos?.[0];
+    const sLat = straightPos?.[1];
+    const rLng = routePos?.[0];
+    const rLat = routePos?.[1];
+
+    useEffect(() => {
+        if (
+            !map ||
+            !isLoaded ||
+            typeof map.project !== "function" ||
+            sLng == null ||
+            sLat == null ||
+            rLng == null ||
+            rLat == null
+        ) {
+            onCollideChange(false);
+            return undefined;
+        }
+
+        const check = () => {
+            const straightPoint = map.project([sLng, sLat]);
+            const routePoint = map.project([rLng, rLat]);
+            const dx = Math.abs(straightPoint.x - routePoint.x);
+            const dy = Math.abs(
+                (straightPoint.y - 14) - (routePoint.y + 16),
+            );
+            onCollideChange(dx < 120 && dy < 28);
+        };
+
+        check();
+        map.on("moveend", check);
+        map.on("zoomend", check);
+        map.on("resize", check);
+        return () => {
+            map.off("moveend", check);
+            map.off("zoomend", check);
+            map.off("resize", check);
+        };
+    }, [map, isLoaded, sLng, sLat, rLng, rLat, onCollideChange]);
 
     return null;
 }

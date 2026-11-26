@@ -17,9 +17,10 @@ export default function App() {
     const routeIdentity = context.mapRoute
         ? `${context.mode}|${context.routeDistanceKm}|${context.mapRoute.start}|${context.mapRoute.end}`
         : `${context.mode}|${context.routeDistanceKm}|`;
-    const [focus, setFocus] = useState({ id: null, identity: "" });
-    const focusedFrameId =
-        focus.identity === routeIdentity ? focus.id : null;
+    const [focus, setFocus] = useState({ id: null, identity: "", viewing: false });
+    const isCurrentRouteFocus = focus.identity === routeIdentity;
+    const focusedFrameId = isCurrentRouteFocus ? focus.id : null;
+    const viewingLandmark = isCurrentRouteFocus ? focus.viewing : false;
     const focusedFrame =
         context.anchorFrames.find((frame) => frame.anchor.id === focusedFrameId) ??
         null;
@@ -29,7 +30,16 @@ export default function App() {
         setFocus({
             id: frame?.anchor?.id ?? null,
             identity: routeIdentity,
+            viewing: Boolean(frame?.anchor?.id),
         });
+    };
+
+    const onExitLandmark = () => {
+        setFocus((current) =>
+            current.identity === routeIdentity
+                ? { ...current, viewing: false }
+                : current,
+        );
     };
 
     useEffect(() => {
@@ -62,6 +72,7 @@ export default function App() {
                             distanceUnit={context.distanceUnit}
                             focusedFrame={focusedFrame}
                             comparisonFrame={comparisonFrame}
+                            onExitLandmark={onExitLandmark}
                             nearbyPlaces={context.nearbyPlaces}
                         />
                     </Suspense>
@@ -72,6 +83,7 @@ export default function App() {
                         <DistanceInput
                             {...context}
                             focusedFrameId={focusedFrameId}
+                            viewingLandmark={viewingLandmark}
                             onFocusFrame={onFocusFrame}
                         />
                         <ContextMetrics
@@ -96,6 +108,7 @@ export default function App() {
                             setMode={context.setMode}
                             setCustomStart={context.setCustomStart}
                             setCustomEnd={context.setCustomEnd}
+                            onUseAnchor={context.selectAnchorRoute}
                             onSelect={() => context.setHasStartedContext(true)}
                         />
                     </div>

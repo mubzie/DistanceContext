@@ -32,6 +32,7 @@ export function AnchorPanel({
     setMode,
     setCustomStart,
     setCustomEnd,
+    onUseAnchor,
     onSelect,
 }) {
     const [editingId, setEditingId] = useState(null);
@@ -67,6 +68,10 @@ export function AnchorPanel({
     };
 
     const useAnchor = (anchor) => {
+        if (onUseAnchor) {
+            onUseAnchor(anchor);
+            return;
+        }
         onSelect?.();
         setMode("route");
         setCustomStart(anchor.a.name);

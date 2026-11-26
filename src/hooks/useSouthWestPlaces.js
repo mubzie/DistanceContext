@@ -9,17 +9,27 @@ import {
 let cachedPlacesPromise = null;
 let cachedPlaces = null;
 
-function loadPlaces() {
+export function _resetSouthWestPlacesCacheForTest() {
+    cachedPlacesPromise = null;
+    cachedPlaces = null;
+}
+
+export function loadSouthWestPlaces(
+    loader = () => import("../data/southWestPlaces.json"),
+) {
     if (cachedPlaces) {
         return Promise.resolve(cachedPlaces);
     }
     if (!cachedPlacesPromise) {
-        cachedPlacesPromise = import("../data/southWestPlaces.json").then(
-            (m) => {
+        cachedPlacesPromise = loader()
+            .then((m) => {
                 cachedPlaces = m.default ?? m;
                 return cachedPlaces;
-            },
-        );
+            })
+            .catch((err) => {
+                cachedPlacesPromise = null;
+                throw err;
+            });
     }
     return cachedPlacesPromise;
 }
@@ -60,7 +70,7 @@ export function useSouthWestPlaces(activeLocation, stateCode = null) {
         setLoading(true);
         setError(null);
 
-        loadPlaces()
+        loadSouthWestPlaces()
             .then((data) => {
                 if (!cancelled) {
                     setDataset(data);
