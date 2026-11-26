@@ -55,26 +55,6 @@
   --sidebar-ring: oklch(0.708 0 0);
 }
 
-html,
-body,
-#root {
-  height: 100%;
-}
-
-body {
-  background-color: var(--color-slate-50);
-  color: var(--color-slate-900);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  font-family: var(--font-family-sans);
-}
-
-input,
-select,
-button {
-  font: inherit;
-}
-
 .left-panel::-webkit-scrollbar {
   width: 4px;
 }
@@ -178,8 +158,14 @@ button {
   * {
     @apply border-border outline-ring/50;
   }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-slate-50 text-slate-900 antialiased;
+    font-family: var(--font-family-sans);
   }
   html {
     @apply font-sans;

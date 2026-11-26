@@ -62,8 +62,8 @@ run, and the accessibility step as written would make the bar unusable with a sc
 16. **Wrong colour premise.** The plan calls the map canvas dark. The default basemap is Carto
     **Positron (light)**; dark only when the OS prefers dark (`ui/map.jsx:30-33`, `:99-136`), and the
     app never sets a `.dark` class. The mock's navy map is not representative: judge the bar on a
-    light map and a light sheet (and again with OS dark mode, where the basemap is dark and the DOM
-    tokens stay light).
+    light map and a light sheet. (`RouteMap.jsx` now pins `<Map theme="light">` so the basemap
+    matches the light-only UI tokens even when OS dark mode is active.)
 17. **The problem is understated.** The card is ≈165px wide (12px padding ×2, 16px gap,
     `min-w-[6.5rem]` time column, `MapOverlay.jsx:64`) on a 390px map — ≈42% of the width, not the
     ~30% the plan states. That strengthens the case for the change.

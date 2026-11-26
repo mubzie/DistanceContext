@@ -38,9 +38,9 @@ export function RouteSeamBar({
     // The metrics keep one compact format whether or not the clock counts, so
     // the bar never changes height and the map canvas never resizes mid-trip.
     return (
-        <div className="flex h-12 shrink-0 items-center justify-between gap-3 rounded-b-xl border-t border-background/10 bg-foreground px-4 text-background md:hidden">
-            <div className="flex min-w-0 items-center gap-2.5">
-                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-map-accent/15 text-map-accent">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 rounded-b-xl border-t border-background/10 bg-foreground px-3 text-background sm:gap-3 sm:px-4 md:hidden">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-map-accent/15 text-map-accent sm:size-7">
                     {isWalking ? (
                         <Footprints className="size-3.5" aria-hidden="true" />
                     ) : (
