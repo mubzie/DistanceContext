@@ -1,16 +1,63 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { DistanceInput } from "./components/DistanceInput";
 import { AnchorPanel } from "./components/AnchorPanel";
 import { ContextMetrics } from "./components/ContextSummary";
-import { Skeleton } from "./components/ui/skeleton";
+import { WelcomeModal } from "./components/WelcomeModal";
+import { Card, CardContent } from "./components/ui/card";
 import { useDistanceContext } from "./hooks/useDistanceContext";
+
+const WELCOME_SEEN_KEY = "dc_seen_welcome";
+
+function readWelcomeSeen() {
+    try {
+        return localStorage.getItem(WELCOME_SEEN_KEY) === "1";
+    } catch {
+        return false;
+    }
+}
+
+function writeWelcomeSeen() {
+    try {
+        localStorage.setItem(WELCOME_SEEN_KEY, "1");
+    } catch {
+        // Ignore storage failures so the modal still dismisses for the session.
+    }
+}
 
 const RouteMap = lazy(() =>
     import("./components/RouteMap").then((m) => ({ default: m.RouteMap })),
 );
 
 export default function App() {
-    const context = useDistanceContext();
+    // Capture once on mount so closing the welcome modal never unexpectedly
+    // triggers auto-geolocation when the user picked "Set manually" or "Skip".
+    const [initialWelcomeSeen] = useState(readWelcomeSeen);
+    const [welcomeOpen, setWelcomeOpen] = useState(!initialWelcomeSeen);
+    const [openLocationSearchNonce, setOpenLocationSearchNonce] = useState(0);
+    const context = useDistanceContext({ autoLocate: initialWelcomeSeen });
+
+    const dismissWelcome = () => {
+        writeWelcomeSeen();
+        setWelcomeOpen(false);
+    };
+
+    const handleWelcomeOpenChange = (nextOpen) => {
+        if (!nextOpen) {
+            writeWelcomeSeen();
+        }
+        setWelcomeOpen(nextOpen);
+    };
+
+    const handleWelcomeUseLocation = () => {
+        dismissWelcome();
+        context.requestLocation();
+    };
+
+    const handleWelcomeSetManually = () => {
+        dismissWelcome();
+        setOpenLocationSearchNonce((count) => count + 1);
+    };
     // Focus is tied to the current trip. A new distance or pair makes the
     // stored id stale in the same render, so the camera can return without
     // waiting for an effect.
@@ -52,9 +99,19 @@ export default function App() {
                 <div className="md:sticky md:top-0 h-[40vh] md:h-screen w-full md:w-[min(600px,45vw)] md:order-last shrink-0 overflow-hidden">
                     <Suspense
                         fallback={
-                            <div className="flex h-full w-full items-center justify-center">
-                                <Skeleton className="h-full w-full rounded-none" />
-                            </div>
+                            <Card className="h-full w-full rounded-none">
+                                <CardContent className="flex min-h-0 flex-1 flex-col p-2">
+                                    <div className="flex min-h-0 flex-1 items-center justify-center rounded-xl bg-muted/60 md:rounded-[.5rem]">
+                                        <div className="flex items-center gap-2 rounded-full bg-background/80 px-3.5 py-2 text-xs font-medium text-muted-foreground shadow-sm backdrop-blur-sm">
+                                            <Loader2
+                                                className="h-3.5 w-3.5 animate-spin"
+                                                aria-hidden="true"
+                                            />
+                                            Loading map&hellip;
+                                        </div>
+                                    </div>
+                                </CardContent>
+                            </Card>
                         }
                     >
                         <RouteMap
@@ -85,6 +142,7 @@ export default function App() {
                             focusedFrameId={focusedFrameId}
                             viewingLandmark={viewingLandmark}
                             onFocusFrame={onFocusFrame}
+                            openLocationSearchNonce={openLocationSearchNonce}
                         />
                         <ContextMetrics
                             routeDistanceKm={context.routeDistanceKm}
@@ -111,9 +169,25 @@ export default function App() {
                             onUseAnchor={context.selectAnchorRoute}
                             onSelect={() => context.setHasStartedContext(true)}
                         />
+                        <div className="flex justify-center pb-2">
+                            <button
+                                type="button"
+                                onClick={() => setWelcomeOpen(true)}
+                                className="text-xs text-muted-foreground underline underline-offset-4 transition-colors outline-none hover:text-foreground focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                                How DistanceContext works
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
+            <WelcomeModal
+                open={welcomeOpen}
+                onOpenChange={handleWelcomeOpenChange}
+                onUseLocation={handleWelcomeUseLocation}
+                onSetManually={handleWelcomeSetManually}
+                onSkip={dismissWelcome}
+            />
         </main>
     );
 }

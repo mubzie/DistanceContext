@@ -922,7 +922,12 @@ export function RouteMap({
                                     srLabel="Straight line"
                                     distanceKm={straightLineKm}
                                     distanceUnit={distanceUnit}
-                                    style={{ opacity: contextOpacity }}
+                                    style={{
+                                        opacity:
+                                            camera === "ring"
+                                                ? 0
+                                                : contextOpacity,
+                                    }}
                                 />
                             </MapMarker>
                         )}
@@ -940,7 +945,9 @@ export function RouteMap({
                                     distanceUnit={distanceUnit}
                                     style={{
                                         opacity:
-                                            travelRunning || travelStarting
+                                            travelRunning ||
+                                            travelStarting ||
+                                            camera === "ring"
                                                 ? 0
                                                 : routeLabelOpacity *
                                                   contextOpacity,
@@ -1012,10 +1019,10 @@ export function RouteMap({
                         />
                     </Map>
                     {!ringLocation && !route && (
-                        <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 md:top-6">
-                            <div className="flex items-center gap-1.5 rounded-xl bg-background/90 px-4 py-2 text-sm font-medium text-foreground shadow-md backdrop-blur-md">
-                                <MapPin className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                                Set your location to begin
+                        <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex justify-center md:top-6">
+                            <div className="flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-xl bg-background/90 px-3.5 py-2 text-sm font-medium text-foreground shadow-md backdrop-blur-md">
+                                <MapPin className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                                <span className="truncate">Set your location to begin</span>
                             </div>
                         </div>
                     )}
@@ -1113,6 +1120,34 @@ export function RouteMap({
     );
 }
 
+function getRouteFitPadding(container) {
+    const height = container?.clientHeight || 0;
+    const isDesktop =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(min-width: 768px)").matches;
+
+    if (isDesktop) {
+        return {
+            top: 64,
+            // Leave room for the bottom-left floating MapOverlay card and
+            // bottom-right attribution pill without crushing short viewports.
+            bottom: height ? Math.min(188, Math.round(height * 0.28)) : 168,
+            left: 56,
+            right: 60,
+        };
+    }
+
+    return {
+        // Clear the top-left overlay action button (h-10 + top-3 = 52px) plus
+        // marker radius, capped so very short mobile maps stay navigable.
+        top: height ? Math.min(72, Math.round(height * 0.26)) : 68,
+        // Clear marker radius + bottom-right attribution pill.
+        bottom: height ? Math.min(52, Math.round(height * 0.19)) : 48,
+        left: 44,
+        right: 52,
+    };
+}
+
 function FitRouteBounds({ route, actualRouteCoords, nonce = 0 }) {
     const { map, isLoaded } = useMap();
 
@@ -1124,51 +1159,87 @@ function FitRouteBounds({ route, actualRouteCoords, nonce = 0 }) {
     useEffect(() => {
         if (!map || !isLoaded) return;
 
-        // The map may have been constructed before the route panel layout
-        // settled (sticky panel on mobile/desktop). A stale canvas size makes
-        // fitBounds compute a wrong viewport, so resize first and bail if the
-        // container isn't laid out yet.
         const container = map.getContainer();
-        if (!container || !container.clientHeight) return;
-        map.resize();
+        if (!container) return;
 
-        if (actualRouteCoords?.length > 1) {
-            let minLng = Infinity,
-                maxLng = -Infinity,
-                minLat = Infinity,
-                maxLat = -Infinity;
-            for (const [lng, lat] of actualRouteCoords) {
-                if (lng < minLng) minLng = lng;
-                if (lng > maxLng) maxLng = lng;
-                if (lat < minLat) minLat = lat;
-                if (lat > maxLat) maxLat = lat;
-            }
-            const lngPad = Math.max((maxLng - minLng) * 0.1, 0.005);
-            const latPad = Math.max((maxLat - minLat) * 0.1, 0.005);
-            const reduceMotion = prefersReducedMotion();
-            map.fitBounds(
-                [
-                    [minLng - lngPad, minLat - latPad],
-                    [maxLng + lngPad, maxLat + latPad],
-                ],
-                {
-                    padding: { top: 56, bottom: 52, left: 48, right: 56 },
+        const applyFit = (instant = false) => {
+            if (!container.clientHeight) return;
+            map.resize();
+
+            const padding = getRouteFitPadding(container);
+            const reduceMotion = instant || prefersReducedMotion();
+
+            if (actualRouteCoords?.length > 1) {
+                let minLng = Infinity,
+                    maxLng = -Infinity,
+                    minLat = Infinity,
+                    maxLat = -Infinity;
+                for (const [lng, lat] of actualRouteCoords) {
+                    if (lng < minLng) minLng = lng;
+                    if (lng > maxLng) maxLng = lng;
+                    if (lat < minLat) minLat = lat;
+                    if (lat > maxLat) maxLat = lat;
+                }
+                const lngPad = Math.max((maxLng - minLng) * 0.1, 0.005);
+                const latPad = Math.max((maxLat - minLat) * 0.1, 0.005);
+                map.fitBounds(
+                    [
+                        [minLng - lngPad, minLat - latPad],
+                        [maxLng + lngPad, maxLat + latPad],
+                    ],
+                    {
+                        padding,
+                        maxZoom: 14,
+                        animate: !reduceMotion,
+                        duration: reduceMotion ? 0 : 1000,
+                    },
+                );
+            } else {
+                const sw = [route.startCoords[1], route.startCoords[0]];
+                const ne = [route.endCoords[1], route.endCoords[0]];
+                map.fitBounds([sw, ne], {
+                    padding,
                     maxZoom: 14,
                     animate: !reduceMotion,
                     duration: reduceMotion ? 0 : 1000,
-                },
-            );
-        } else {
-            const sw = [route.startCoords[1], route.startCoords[0]];
-            const ne = [route.endCoords[1], route.endCoords[0]];
-            const reduceMotion = prefersReducedMotion();
-            map.fitBounds([sw, ne], {
-                padding: { top: 56, bottom: 52, left: 48, right: 56 },
-                maxZoom: 14,
-                animate: !reduceMotion,
-                duration: reduceMotion ? 0 : 1000,
-            });
-        }
+                });
+            }
+        };
+
+        // Defer one frame so sibling layout shifts (e.g. RouteSeamBar docking
+        // under the map on mobile) settle before resize + fitBounds measure.
+        const rafId = requestAnimationFrame(() => applyFit(false));
+
+        // Re-fit when the map container meaningfully resizes (e.g. window
+        // resize across the md breakpoint or orientation change) so pins
+        // stay clear of overlays and viewport edges mid-route.
+        let lastWidth = container.clientWidth;
+        let lastHeight = container.clientHeight;
+        let resizeTimer = null;
+        const observer =
+            typeof ResizeObserver !== "undefined"
+                ? new ResizeObserver(() => {
+                      const nextWidth = container.clientWidth;
+                      const nextHeight = container.clientHeight;
+                      if (
+                          Math.abs(nextWidth - lastWidth) <= 4 &&
+                          Math.abs(nextHeight - lastHeight) <= 4
+                      ) {
+                          return;
+                      }
+                      lastWidth = nextWidth;
+                      lastHeight = nextHeight;
+                      if (resizeTimer) clearTimeout(resizeTimer);
+                      resizeTimer = setTimeout(() => applyFit(true), 120);
+                  })
+                : null;
+        observer?.observe(container);
+
+        return () => {
+            cancelAnimationFrame(rafId);
+            if (resizeTimer) clearTimeout(resizeTimer);
+            observer?.disconnect();
+        };
         // nonce lets a cancelled trip lead-in restore the route framing
         // without remounting this component.
     }, [map, isLoaded, fitKey, nonce]);
@@ -1354,7 +1425,7 @@ function LabelCollisionCheck({ straightPos, routePos, onCollideChange }) {
             const dy = Math.abs(
                 (straightPoint.y - 14) - (routePoint.y + 16),
             );
-            onCollideChange(dx < 120 && dy < 28);
+            onCollideChange(dx < 120 && dy < 34);
         };
 
         check();

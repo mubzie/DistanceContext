@@ -45,6 +45,7 @@ export function regionFromAddress(address) {
 }
 
 export const LAGOS_FALLBACK_RADIUS_KM = 50;
+export const MANUAL_LOCATION_KEY = "dc_manual_location";
 
 export function shouldUseLagosFallback({ state, stateCode, distanceKm } = {}) {
     const inLagos = stateCode === "NG-LA" || state === "Lagos State";
@@ -53,4 +54,61 @@ export function shouldUseLagosFallback({ state, stateCode, distanceKm } = {}) {
         Number.isFinite(distanceKm) &&
         distanceKm <= LAGOS_FALLBACK_RADIUS_KM
     );
+}
+
+export function sanitizeManualLocation(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const lat = Number(raw.lat);
+    const lng = Number(raw.lng);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90) return null;
+    if (!Number.isFinite(lng) || lng < -180 || lng > 180) return null;
+    const name = typeof raw.name === "string" ? raw.name.trim() : "";
+    if (!name) return null;
+    return {
+        lat,
+        lng,
+        name,
+        state: typeof raw.state === "string" && raw.state.trim() ? raw.state.trim() : null,
+        stateCode:
+            typeof raw.stateCode === "string" && raw.stateCode.trim()
+                ? raw.stateCode.trim()
+                : null,
+    };
+}
+
+export function loadManualLocation(storage = typeof localStorage !== "undefined" ? localStorage : null) {
+    if (!storage) return null;
+    try {
+        const raw = storage.getItem(MANUAL_LOCATION_KEY);
+        if (!raw) return null;
+        return sanitizeManualLocation(JSON.parse(raw));
+    } catch {
+        return null;
+    }
+}
+
+export function saveManualLocation(
+    place,
+    storage = typeof localStorage !== "undefined" ? localStorage : null,
+) {
+    if (!storage) return false;
+    const clean = sanitizeManualLocation(place);
+    if (!clean) return false;
+    try {
+        storage.setItem(MANUAL_LOCATION_KEY, JSON.stringify(clean));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function clearManualLocation(
+    storage = typeof localStorage !== "undefined" ? localStorage : null,
+) {
+    if (!storage) return;
+    try {
+        storage.removeItem(MANUAL_LOCATION_KEY);
+    } catch {
+        // Ignore storage errors.
+    }
 }

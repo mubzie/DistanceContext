@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
     MapPinned,
     Route,
@@ -46,6 +46,11 @@ import {
 import { formatAccuracy, WARN_ACCURACY_M } from "../utils/location";
 
 const MIN_PLACES = 2;
+
+const TRAVEL_MODE_LABELS = {
+    walking: "Walking",
+    driving: "Driving / Transit",
+};
 
 export function DistanceInput({
     mode,
@@ -102,6 +107,7 @@ export function DistanceInput({
     locationSearchError,
     clearLocationSearchError,
     handleLocationSearch,
+    openLocationSearchNonce = 0,
 }) {
     const [showLocationSearch, setShowLocationSearch] = useState(false);
     const [locationInput, setLocationInput] = useState("");
@@ -110,6 +116,12 @@ export function DistanceInput({
         clearLocationSearchError?.();
         setShowLocationSearch(true);
     };
+
+    useEffect(() => {
+        if (!openLocationSearchNonce) return;
+        clearLocationSearchError?.();
+        setShowLocationSearch(true);
+    }, [openLocationSearchNonce, clearLocationSearchError]);
 
     const closeLocationSearch = () => {
         setShowLocationSearch(false);
@@ -228,32 +240,37 @@ export function DistanceInput({
                 <div className="flex min-w-0 flex-1 items-center gap-1 md:gap-2">
                     <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span className="min-w-0 truncate">
-                        {locationName || "Locating area…"}
+                        {locationName ||
+                            (hasLocation ? "Locating area…" : "No location set")}
                     </span>
-                    {locationSource === "manual" ? (
-                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                            Manual
-                        </span>
-                    ) : accuracyMeters == null || accuracyMeters <= WARN_ACCURACY_M ? (
-                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                            GPS
-                        </span>
-                    ) : (
-                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                            {formatAccuracy(accuracyMeters)}
-                        </span>
-                    )}
+                    {hasLocation &&
+                        (locationSource === "manual" ? (
+                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                Manual
+                            </span>
+                        ) : accuracyMeters == null ||
+                          accuracyMeters <= WARN_ACCURACY_M ? (
+                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                GPS
+                            </span>
+                        ) : (
+                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                {formatAccuracy(accuracyMeters)}
+                            </span>
+                        ))}
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <button
                         type="button"
                         onClick={requestLocation}
-                        aria-label="Refresh location"
+                        aria-label={
+                            hasLocation ? "Refresh location" : "Use my location"
+                        }
                         className={`${compactGhostActionClasses} w-8 justify-center md:w-auto md:justify-start`}
                     >
                         <RefreshCw className="size-3" aria-hidden="true" />
                         <span className="hidden text-sm font-normal leading-5 md:inline">
-                            Refresh
+                            {hasLocation ? "Refresh" : "Detect"}
                         </span>
                     </button>
                     <button
@@ -262,7 +279,7 @@ export function DistanceInput({
                         className={compactSolidActionClasses}
                     >
                         <span className="text-sm font-normal leading-5">
-                            Change
+                            {hasLocation ? "Change" : "Set location"}
                         </span>
                     </button>
                 </div>
@@ -308,14 +325,14 @@ export function DistanceInput({
 
         if (placesFallback) {
             return (
-                <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <div className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
                     <span>
-                        Live nearby search is unavailable. Showing saved places.
+                        Live search offline. Showing saved places.
                     </span>
                     <button
                         type="button"
                         onClick={retryPlaces}
-                        className={textActionClasses}
+                        className={`${textActionClasses} shrink-0`}
                     >
                         <RefreshCw className="h-3 w-3" aria-hidden="true" />
                         Retry
@@ -433,12 +450,18 @@ export function DistanceInput({
                             onValueChange={setTravelMode}
                         >
                             <SelectTrigger id="travel-mode" className="w-full">
-                                <SelectValue />
+                                <SelectValue>
+                                    {(value) =>
+                                        TRAVEL_MODE_LABELS[value] ?? value
+                                    }
+                                </SelectValue>
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="walking">Walking</SelectItem>
+                                <SelectItem value="walking">
+                                    {TRAVEL_MODE_LABELS.walking}
+                                </SelectItem>
                                 <SelectItem value="driving">
-                                    Driving / Transit
+                                    {TRAVEL_MODE_LABELS.driving}
                                 </SelectItem>
                             </SelectContent>
                         </Select>

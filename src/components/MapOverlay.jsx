@@ -24,9 +24,9 @@ export function MapOverlay({
     });
 
     return (
-        <div className="pointer-events-none absolute bottom-6 left-6 z-10 hidden md:block">
-            <div className="flex flex-col gap-3 rounded-2xl bg-foreground/80 px-5 py-4 text-background shadow-xl backdrop-blur-md">
-                <div className="flex items-center gap-2">
+        <div className="pointer-events-none absolute bottom-10 left-3 right-13 z-10 hidden md:flex">
+            <div className="flex w-fit max-w-full flex-col gap-3 rounded-2xl bg-foreground/80 px-4 py-3.5 text-background shadow-xl backdrop-blur-md lg:px-5 lg:py-4">
+                <div className="flex min-w-0 items-center gap-2">
                     {isWalking ? (
                         <Footprints
                             className="h-5 w-5 shrink-0"
@@ -35,11 +35,11 @@ export function MapOverlay({
                     ) : (
                         <Car className="h-5 w-5 shrink-0" aria-hidden="true" />
                     )}
-                    <span className="text-sm font-medium truncate">
+                    <span className="truncate text-sm font-medium">
                         {route.start} → {route.end}
                     </span>
                 </div>
-                <div className="flex gap-6">
+                <div className="flex gap-5 lg:gap-6">
                     <div className="flex flex-col">
                         <span className="text-xl font-semibold leading-none tracking-tight tabular-nums">
                             {summary.distanceValue}
@@ -48,7 +48,7 @@ export function MapOverlay({
                             {summary.unit}
                         </span>
                     </div>
-                    <div className="flex flex-col min-w-[6.5rem]">
+                    <div className="flex flex-col min-w-[6rem] lg:min-w-[6.5rem]">
                         <span className="text-xl font-semibold leading-none tracking-tight tabular-nums">
                             {summary.timeText}
                         </span>
@@ -58,7 +58,7 @@ export function MapOverlay({
                     </div>
                 </div>
                 {comparison?.text && (
-                    <div className="flex items-center gap-1.5 text-xs opacity-80">
+                    <div className="flex min-w-0 items-center gap-1.5 text-xs opacity-80">
                         <svg
                             width="16"
                             height="4"

@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+    clearManualLocation,
     formatAccuracy,
     isUsableLocation,
+    loadManualLocation,
+    MANUAL_LOCATION_KEY,
     MAX_USABLE_ACCURACY_M,
     pickLocationLabel,
     regionFromAddress,
+    sanitizeManualLocation,
+    saveManualLocation,
     shouldUseLagosFallback,
 } from "./location";
 
@@ -210,5 +215,76 @@ describe("shouldUseLagosFallback", () => {
         ).toBe(false);
 
         expect(shouldUseLagosFallback()).toBe(false);
+    });
+});
+
+function createMemoryStorage() {
+    const data = new Map();
+    return {
+        getItem: (key) => (data.has(key) ? data.get(key) : null),
+        setItem: (key, value) => data.set(key, String(value)),
+        removeItem: (key) => data.delete(key),
+    };
+}
+
+describe("manual location persistence", () => {
+    it("sanitizes valid manual locations and rejects malformed ones", () => {
+        expect(
+            sanitizeManualLocation({
+                lat: 6.596,
+                lng: 3.342,
+                name: "  Ikeja  ",
+                state: "Lagos State",
+                stateCode: "NG-LA",
+            }),
+        ).toEqual({
+            lat: 6.596,
+            lng: 3.342,
+            name: "Ikeja",
+            state: "Lagos State",
+            stateCode: "NG-LA",
+        });
+
+        expect(sanitizeManualLocation(null)).toBeNull();
+        expect(sanitizeManualLocation([])).toBeNull();
+        expect(sanitizeManualLocation({ lat: 91, lng: 3.3, name: "Ikeja" })).toBeNull();
+        expect(sanitizeManualLocation({ lat: 6.5, lng: -181, name: "Ikeja" })).toBeNull();
+        expect(sanitizeManualLocation({ lat: NaN, lng: 3.3, name: "Ikeja" })).toBeNull();
+        expect(sanitizeManualLocation({ lat: 6.5, lng: 3.3, name: "   " })).toBeNull();
+    });
+
+    it("saves, loads, and clears manual locations in storage", () => {
+        const storage = createMemoryStorage();
+        expect(loadManualLocation(storage)).toBeNull();
+
+        expect(
+            saveManualLocation(
+                {
+                    lat: 6.4281,
+                    lng: 3.4219,
+                    name: "Victoria Island",
+                    state: "Lagos State",
+                    stateCode: "NG-LA",
+                },
+                storage,
+            ),
+        ).toBe(true);
+
+        expect(loadManualLocation(storage)).toEqual({
+            lat: 6.4281,
+            lng: 3.4219,
+            name: "Victoria Island",
+            state: "Lagos State",
+            stateCode: "NG-LA",
+        });
+
+        clearManualLocation(storage);
+        expect(loadManualLocation(storage)).toBeNull();
+    });
+
+    it("returns null on corrupt JSON in storage", () => {
+        const storage = createMemoryStorage();
+        storage.setItem(MANUAL_LOCATION_KEY, "{not-json");
+        expect(loadManualLocation(storage)).toBeNull();
     });
 });

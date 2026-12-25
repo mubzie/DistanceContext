@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
     GOOD_ACCURACY_M,
+    isUsableLocation,
     LOCATION_REFRESH_AFTER_MS,
     LOCATION_SETTLE_MS,
 } from "../utils/location";
@@ -27,9 +28,15 @@ function locationErrorMessage(error) {
 // <= GOOD_ACCURACY_M). The first fix is kept immediately so the UI is responsive, and
 // any subsequent fix with better accuracy replaces it. Stale GPS fixes (>5 min) are
 // refreshed automatically when the tab becomes visible again.
-export function useGeolocation() {
-    const [status, setStatus] = useState("idle");
-    const [location, setLocation] = useState(null);
+export function useGeolocation({
+    autoStart = true,
+    initialLocation = null,
+    onUsableGpsFix = null,
+} = {}) {
+    const [status, setStatus] = useState(
+        initialLocation ? "ready" : autoStart ? "locating" : "idle",
+    );
+    const [location, setLocation] = useState(initialLocation);
     const [error, setError] = useState(null);
     const [refining, setRefining] = useState(false);
 
@@ -39,6 +46,8 @@ export function useGeolocation() {
 
     const locationRef = useRef(null);
     locationRef.current = location;
+    const onUsableGpsFixRef = useRef(onUsableGpsFix);
+    onUsableGpsFixRef.current = onUsableGpsFix;
 
     const clearWatch = useCallback(() => {
         if (watchRef.current != null) {
@@ -109,12 +118,16 @@ export function useGeolocation() {
                 gotAnyFix = true;
                 bestAccuracy = accuracyValue;
                 lastFixAtRef.current = Date.now();
-                setLocation({
+                const nextFix = {
                     lat: position.coords.latitude,
                     lng: position.coords.longitude,
                     accuracyMeters: accuracy,
                     source: "gps",
-                });
+                };
+                setLocation(nextFix);
+                if (isUsableLocation(nextFix)) {
+                    onUsableGpsFixRef.current?.(nextFix);
+                }
                 setError(null);
                 setStatus("ready");
             }
@@ -168,11 +181,19 @@ export function useGeolocation() {
     }, [stopWatch]);
 
     useEffect(() => {
+        if (!autoStart || initialLocation) {
+            return () => {
+                clearWatch();
+            };
+        }
         requestLocation();
         return () => {
             clearWatch();
         };
-    }, [requestLocation, clearWatch]);
+        // initialLocation is read once on mount; changing location later must
+        // not re-trigger auto-geolocation.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [autoStart, requestLocation, clearWatch]);
 
     // Refresh stale GPS location when returning to the tab
     useEffect(() => {
@@ -217,7 +238,7 @@ export function useGeolocation() {
 
     return {
         location,
-        loading: status === "idle" || status === "locating",
+        loading: status === "locating",
         refining,
         error,
         status,

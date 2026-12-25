@@ -11,6 +11,7 @@ import {
     DEFAULT_FRAME_LIMIT,
     buildAnchorFrames,
     framePhrase,
+    isDistinctAnchor,
 } from "../utils/anchor";
 import { landmarkFrames } from "../data/landmarks";
 import { haversineDistanceKm, toKilometers } from "../utils/distance";
@@ -25,7 +26,13 @@ import {
 } from "../utils/geocode";
 import { findKnownLocation } from "../data/knownLocations";
 import { findStaticPlace as findStaticPlaceInDataset } from "../utils/staticPlaces";
-import { isUsableLocation, shouldUseLagosFallback } from "../utils/location";
+import {
+    clearManualLocation,
+    isUsableLocation,
+    loadManualLocation,
+    saveManualLocation,
+    shouldUseLagosFallback,
+} from "../utils/location";
 import { fetchOsrmRoute } from "../utils/routing";
 
 const speedByMode = {
@@ -63,7 +70,23 @@ function savePrefs(prefs) {
     }
 }
 
-export function useDistanceContext() {
+export function useDistanceContext({ autoLocate = true } = {}) {
+    const [savedManualLocation] = useState(loadManualLocation);
+    const initialLocation = useMemo(
+        () =>
+            savedManualLocation
+                ? {
+                      lat: savedManualLocation.lat,
+                      lng: savedManualLocation.lng,
+                      accuracyMeters: null,
+                      source: "manual",
+                  }
+                : null,
+        [savedManualLocation],
+    );
+    const handleUsableGpsFix = useCallback(() => {
+        clearManualLocation();
+    }, []);
     const {
         location: geoLocation,
         loading: geoLoading,
@@ -72,7 +95,11 @@ export function useDistanceContext() {
         accuracyMeters,
         requestLocation,
         setManualLocation,
-    } = useGeolocation();
+    } = useGeolocation({
+        autoStart: autoLocate && !savedManualLocation,
+        initialLocation,
+        onUsableGpsFix: handleUsableGpsFix,
+    });
 
     // No implicit default location: context only exists once a confirmed GPS
     // fix or a manual location exists. Unusable fixes (accuracy > 2 km) are
@@ -82,8 +109,17 @@ export function useDistanceContext() {
     const activeLocation = locationUsable ? geoLocation : null;
     const hasLocation = Boolean(activeLocation);
 
-    const [locationName, setLocationName] = useState("");
-    const [locationRegion, setLocationRegion] = useState(null);
+    const [locationName, setLocationName] = useState(
+        savedManualLocation?.name ?? "",
+    );
+    const [locationRegion, setLocationRegion] = useState(
+        savedManualLocation
+            ? {
+                  state: savedManualLocation.state ?? null,
+                  stateCode: savedManualLocation.stateCode ?? null,
+              }
+            : null,
+    );
     const [locationSearchLoading, setLocationSearchLoading] = useState(false);
     const [locationSearchError, setLocationSearchError] = useState(null);
     const locationSearchIdRef = useRef(0);
@@ -271,6 +307,13 @@ export function useDistanceContext() {
                         state: place.state ?? null,
                         stateCode: place.stateCode ?? null,
                     });
+                    saveManualLocation({
+                        lat: place.lat,
+                        lng: place.lng,
+                        name: place.name,
+                        state: place.state ?? null,
+                        stateCode: place.stateCode ?? null,
+                    });
                     return true;
                 };
 
@@ -427,9 +470,19 @@ export function useDistanceContext() {
     // They are compared as straight-line spans (the same measure routeDistanceKm
     // uses), never against OSRM road distance, so anchor framing and the
     // "Base route" metric can't contradict each other.
+    // In route mode, exclude the active route itself so pinning a route never
+    // compares it to itself.
     const anchorFrames = useMemo(() => {
         if (!routeDistanceKm) return [];
-        const frames = buildAnchorFrames(routeDistanceKm, anchors);
+        const eligibleAnchors =
+            mode === "route" && resolvedStartPlace && resolvedEndPlace
+                ? anchors.filter((anchor) =>
+                      isDistinctAnchor(anchor, [
+                          { a: resolvedStartPlace, b: resolvedEndPlace },
+                      ]),
+                  )
+                : anchors;
+        const frames = buildAnchorFrames(routeDistanceKm, eligibleAnchors);
         // User anchors take precedence; landmarks only fill the remaining
         // slots, and strictly inside Lagos State (NG-LA) so Lagos bridges
         // and roads are never presented as context for Ogun or other states.
@@ -443,7 +496,14 @@ export function useDistanceContext() {
                 excludeIds: frames.map((frame) => frame.anchor.id),
             }),
         ];
-    }, [anchors, routeDistanceKm, useLagosCurated]);
+    }, [
+        anchors,
+        mode,
+        resolvedStartPlace,
+        resolvedEndPlace,
+        routeDistanceKm,
+        useLagosCurated,
+    ]);
 
     const primaryAnchorFrame = anchorFrames[0] ?? null;
 
