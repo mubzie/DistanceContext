@@ -9,6 +9,10 @@ pnpm-debug.log*
 .vite/
 .idea/
 .vscode/
+.zed/
+.agents/
+skills-lock.json
+docs/*.md
 .vercel
 .cache/
 .env*.local

@@ -91,7 +91,7 @@ src/
   data/         # Curated static data (Lagos places, OSM-verified landmarks, South-West GeoNames dataset)
   lib/          # Shared action class strings and utilities
 public/         # SVG favicon and Open Graph image
-docs/           # Design/engineering plans and README screenshots
+docs/           # README screenshots
 ```
 
 ## Notes & Limitations
