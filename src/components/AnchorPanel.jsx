@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Pencil, Pin, X } from "lucide-react";
 import { formatDistance } from "../utils/format";
 import { Card, CardContent } from "./ui/card";
@@ -32,11 +32,28 @@ export function AnchorPanel({
     setMode,
     setCustomStart,
     setCustomEnd,
+    onUseAnchor,
     onSelect,
 }) {
     const [editingId, setEditingId] = useState(null);
     const [draft, setDraft] = useState("");
     const [notice, setNotice] = useState(null);
+    const renameButtonRefs = useRef(new Map());
+    const restoreFocusIdRef = useRef(null);
+
+    const activeEditingId = anchors.some((anchor) => anchor.id === editingId)
+        ? editingId
+        : null;
+
+    useEffect(() => {
+        if (!activeEditingId && restoreFocusIdRef.current) {
+            const target = renameButtonRefs.current.get(
+                restoreFocusIdRef.current,
+            );
+            restoreFocusIdRef.current = null;
+            target?.focus();
+        }
+    }, [activeEditingId]);
 
     const handlePin = () => {
         const result = pinCurrentRoute?.();
@@ -51,13 +68,24 @@ export function AnchorPanel({
         setNotice(null);
     };
 
+    const cancelRename = () => {
+        restoreFocusIdRef.current = activeEditingId;
+        setEditingId(null);
+    };
+
     const commitRename = (event) => {
         event.preventDefault();
-        renameAnchor?.(editingId, draft);
+        if (!activeEditingId) return;
+        renameAnchor?.(activeEditingId, draft);
+        restoreFocusIdRef.current = activeEditingId;
         setEditingId(null);
     };
 
     const useAnchor = (anchor) => {
+        if (onUseAnchor) {
+            onUseAnchor(anchor);
+            return;
+        }
         onSelect?.();
         setMode("route");
         setCustomStart(anchor.a.name);
@@ -102,10 +130,10 @@ export function AnchorPanel({
                                 key={anchor.id}
                                 className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3"
                             >
-                                {editingId === anchor.id ? (
+                                {activeEditingId === anchor.id ? (
                                     <form
                                         onSubmit={commitRename}
-                                        className="flex flex-1 items-center gap-3"
+                                        className="flex flex-1 items-center gap-2"
                                     >
                                         <label
                                             htmlFor={`anchor-label-${anchor.id}`}
@@ -117,6 +145,13 @@ export function AnchorPanel({
                                             id={`anchor-label-${anchor.id}`}
                                             value={draft}
                                             onValueChange={setDraft}
+                                            maxLength={80}
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Escape") {
+                                                    e.preventDefault();
+                                                    cancelRename();
+                                                }
+                                            }}
                                             autoFocus
                                         />
                                         <button
@@ -125,6 +160,17 @@ export function AnchorPanel({
                                             aria-label={`Save name for ${anchor.label}`}
                                         >
                                             <Check
+                                                className="h-4 w-4"
+                                                aria-hidden="true"
+                                            />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={cancelRename}
+                                            className={iconActionClasses}
+                                            aria-label={`Cancel renaming ${anchor.label}`}
+                                        >
+                                            <X
                                                 className="h-4 w-4"
                                                 aria-hidden="true"
                                             />
@@ -152,6 +198,18 @@ export function AnchorPanel({
                                             Use
                                         </button>
                                         <button
+                                            ref={(el) => {
+                                                if (el) {
+                                                    renameButtonRefs.current.set(
+                                                        anchor.id,
+                                                        el,
+                                                    );
+                                                } else {
+                                                    renameButtonRefs.current.delete(
+                                                        anchor.id,
+                                                    );
+                                                }
+                                            }}
                                             type="button"
                                             onClick={() => startRename(anchor)}
                                             className={iconActionClasses}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
     MapPinned,
     Route,
@@ -36,9 +36,21 @@ import {
     ComboboxItem,
 } from "./ui/combobox";
 import { AnchorLadder } from "./AnchorLadder";
-import { iconActionClasses, textActionClasses } from "../lib/actionStyles";
+import { LocationNoticeCard } from "./LocationNoticeCard";
+import {
+    compactGhostActionClasses,
+    compactSolidActionClasses,
+    iconActionClasses,
+    textActionClasses,
+} from "../lib/actionStyles";
+import { formatAccuracy, WARN_ACCURACY_M } from "../utils/location";
 
 const MIN_PLACES = 2;
+
+const TRAVEL_MODE_LABELS = {
+    walking: "Walking",
+    driving: "Driving / Transit",
+};
 
 export function DistanceInput({
     mode,
@@ -66,7 +78,6 @@ export function DistanceInput({
     summary,
     displayDistanceKm,
     baseDistanceKm,
-    multiplier,
     estimatedMinutes,
     mapRoute,
     actualRouteKm,
@@ -78,6 +89,9 @@ export function DistanceInput({
     retryPlaces,
     routeSuggestions,
     anchorFrames,
+    focusedFrameId,
+    viewingLandmark,
+    onFocusFrame,
     hasStartedContext,
     setHasStartedContext,
 
@@ -85,17 +99,37 @@ export function DistanceInput({
     locationLoading,
     locationError,
     hasLocation,
+    locationUsable,
     locationSource,
     accuracyMeters,
     requestLocation,
-    locationQuery,
-    setLocationQuery,
     locationSearchLoading,
     locationSearchError,
+    clearLocationSearchError,
+    cancelLocationSearch,
     handleLocationSearch,
+    openLocationSearchNonce = 0,
 }) {
     const [showLocationSearch, setShowLocationSearch] = useState(false);
     const [locationInput, setLocationInput] = useState("");
+
+    const openLocationSearch = () => {
+        clearLocationSearchError?.();
+        setShowLocationSearch(true);
+    };
+
+    useEffect(() => {
+        if (!openLocationSearchNonce) return;
+        clearLocationSearchError?.();
+        setShowLocationSearch(true);
+    }, [openLocationSearchNonce, clearLocationSearchError]);
+
+    const closeLocationSearch = () => {
+        cancelLocationSearch?.();
+        setShowLocationSearch(false);
+        setLocationInput("");
+        clearLocationSearchError?.();
+    };
 
     const placeNames = useMemo(() => {
         return mergePlaceLists(nearbyPlaces ?? []).map((p) => p.name);
@@ -128,7 +162,7 @@ export function DistanceInput({
                         <Input
                             value={locationInput}
                             onChange={(e) => setLocationInput(e.target.value)}
-                            placeholder="Search for a city or area"
+                            placeholder="City or area"
                             aria-label="Search for a city or area"
                             onKeyDown={(e) => {
                                 if (e.key === "Enter") handleSearchSubmit();
@@ -157,10 +191,7 @@ export function DistanceInput({
                         </button>
                         <button
                             type="button"
-                            onClick={() => {
-                                setShowLocationSearch(false);
-                                setLocationInput("");
-                            }}
+                            onClick={closeLocationSearch}
                             aria-label="Cancel location search"
                             className={iconActionClasses}
                         >
@@ -176,59 +207,84 @@ export function DistanceInput({
             );
         }
 
-        if (locationError) {
+        if (locationSource === "gps" && !locationUsable) {
+            const formattedAcc = formatAccuracy(accuracyMeters);
+            const warningCopy =
+                accuracyMeters != null
+                    ? `Your browser only knows your location to within ${formattedAcc.replace(/^±/, "")}. Enable precise location or set it manually.`
+                    : "Your browser only has an approximate location. Enable precise location or set it manually.";
+
             return (
-                <div className="flex w-full items-center justify-between gap-2 text-sm text-muted-foreground">
-                    <div className="flex items-center gap-2">
-                        <MapPin className="h-4 w-4 shrink-0" />
-                        <span>{locationError || "Location unavailable"}</span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        <button
-                            type="button"
-                            onClick={requestLocation}
-                            className={textActionClasses}
-                        >
-                            Try again
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setShowLocationSearch(true)}
-                            className={textActionClasses}
-                        >
-                            Set manually
-                        </button>
-                    </div>
-                </div>
+                <LocationNoticeCard
+                    title="Approximate location"
+                    badge={accuracyMeters != null ? formattedAcc : null}
+                    message={warningCopy}
+                    onRetry={requestLocation}
+                    onSetManually={openLocationSearch}
+                />
+            );
+        }
+
+        if (locationError && !hasLocation) {
+            return (
+                <LocationNoticeCard
+                    title="Location unavailable"
+                    message={locationError}
+                    onRetry={requestLocation}
+                    retryLabel="Try again"
+                    onSetManually={openLocationSearch}
+                />
             );
         }
 
         return (
-            <div className="flex w-full items-center justify-between gap-2 text-sm text-muted-foreground">
-                <div className="flex min-w-0 items-center gap-2">
-                    <MapPin className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{locationName}</span>
-                    {locationSource === "manual" ? (
-                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                            Manual
-                        </span>
-                    ) : accuracyMeters != null && accuracyMeters > 1500 ? (
-                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                            Approx. GPS
-                        </span>
-                    ) : (
-                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                            GPS
-                        </span>
-                    )}
+            <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-[4px] border border-border p-1 text-sm text-muted-foreground md:rounded-none md:border-0 md:p-0">
+                <div className="flex min-w-0 flex-1 items-center gap-1 md:gap-2">
+                    <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 truncate">
+                        {locationName ||
+                            (hasLocation ? "Locating area…" : "No location set")}
+                    </span>
+                    {hasLocation &&
+                        (locationSource === "manual" ? (
+                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                Manual
+                            </span>
+                        ) : accuracyMeters == null ||
+                          accuracyMeters <= WARN_ACCURACY_M ? (
+                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                GPS
+                            </span>
+                        ) : (
+                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                {formatAccuracy(accuracyMeters)}
+                            </span>
+                        ))}
                 </div>
-                <button
-                    type="button"
-                    onClick={() => setShowLocationSearch(true)}
-                    className={textActionClasses}
-                >
-                    Change
-                </button>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={requestLocation}
+                        aria-label={
+                            hasLocation ? "Refresh location" : "Use my location"
+                        }
+                        className={`${compactGhostActionClasses} w-8 justify-center md:w-auto md:justify-start`}
+                    >
+                        <RefreshCw className="size-3" aria-hidden="true" />
+                        <span className="hidden text-sm font-normal leading-5 md:inline">
+                            {hasLocation ? "Refresh" : "Detect"}
+                        </span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={openLocationSearch}
+                        className={compactSolidActionClasses}
+                    >
+                        <span className="text-sm font-normal leading-5">
+                            {hasLocation ? "Change" : "Set location"}
+                        </span>
+                    </button>
+                </div>
             </div>
         );
     };
@@ -248,8 +304,8 @@ export function DistanceInput({
                 <div className="flex w-full flex-col gap-3">
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Finding places near you&hellip; You can still enter a
-                        distance or choose By Route.
+                        Finding places near you&hellip; You can switch to By
+                        Route while we look.
                     </div>
                     <div className="grid w-full gap-3 md:grid-cols-2">
                         {Array.from({ length: 6 }).map((_, i) => (
@@ -271,15 +327,14 @@ export function DistanceInput({
 
         if (placesFallback) {
             return (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <div className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
                     <span>
-                        Live nearby data unavailable &mdash; using built-in
-                        Lagos places.
+                        Live search offline. Showing saved places.
                     </span>
                     <button
                         type="button"
                         onClick={retryPlaces}
-                        className="inline-flex min-h-6 items-center gap-1 rounded-md underline underline-offset-2 transition outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                        className={`${textActionClasses} shrink-0`}
                     >
                         <RefreshCw className="h-3 w-3" aria-hidden="true" />
                         Retry
@@ -289,20 +344,34 @@ export function DistanceInput({
         }
 
         if (placesError) {
+            const isBusy = /busy|429|rate\s*limit/i.test(placesError);
+            const errorCopy = isBusy
+                ? "Nearby search is busy. Try again in a moment or use By Route."
+                : "Nearby search is unavailable. Use By Route or retry.";
+
             return (
-                <div className="flex items-center gap-2 text-sm text-destructive">
-                    <span>
-                        {placesError ||
-                            "Nearby places are unavailable. You can still enter a distance or choose By Route."}
-                    </span>
-                    <button
-                        type="button"
-                        onClick={retryPlaces}
-                        className="inline-flex min-h-6 items-center gap-1 rounded-md underline underline-offset-2 transition outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-                    >
-                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                        Retry
-                    </button>
+                <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-destructive">
+                    <span>{errorCopy}</span>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setMode("route");
+                                closeLocationSearch();
+                            }}
+                            className={textActionClasses}
+                        >
+                            Use By Route
+                        </button>
+                        <button
+                            type="button"
+                            onClick={retryPlaces}
+                            className={textActionClasses}
+                        >
+                            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                            Retry
+                        </button>
+                    </div>
                 </div>
             );
         }
@@ -338,19 +407,23 @@ export function DistanceInput({
 
                 {renderLocationBar()}
 
-                <div className="flex items-center w-max justify-center rounded-full bg-muted p-1">
-                    <Tabs value={mode} onValueChange={setMode}>
-                        <TabsList className="bg-transparent p-0 h-auto [--card-spacing:0px]">
+                <div className="flex w-full items-center justify-center rounded-full bg-muted p-1 md:w-max">
+                    <Tabs
+                        value={mode}
+                        onValueChange={setMode}
+                        className="w-full md:w-auto"
+                    >
+                        <TabsList className="h-auto w-full bg-transparent p-0 md:w-fit [--card-spacing:0px]">
                             <TabsTrigger
                                 value="distance"
-                                className="flex items-center gap-2 rounded-full px-5 py-2.5 data-active:bg-background data-active:text-foreground data-active:shadow-sm text-muted-foreground"
+                                className="flex items-center gap-2 rounded-full px-2 py-2.5 data-active:bg-background data-active:text-foreground data-active:shadow-sm text-muted-foreground md:px-5"
                             >
                                 <Route className="h-4 w-4" />
                                 By Distance
                             </TabsTrigger>
                             <TabsTrigger
                                 value="route"
-                                className="flex items-center gap-2 rounded-full px-5 py-2.5 data-active:bg-background data-active:text-foreground data-active:shadow-sm text-muted-foreground"
+                                className="flex items-center gap-2 rounded-full px-2 py-2.5 data-active:bg-background data-active:text-foreground data-active:shadow-sm text-muted-foreground md:px-5"
                             >
                                 <MapPinned className="h-4 w-4" />
                                 By Route
@@ -360,7 +433,13 @@ export function DistanceInput({
                 </div>
 
                 <div className="grid w-full gap-4 md:grid-cols-2">
-                    <div className="space-y-2">
+                    <div
+                        className={
+                            mode === "route"
+                                ? "space-y-2 md:col-span-2"
+                                : "space-y-2"
+                        }
+                    >
                         <label
                             htmlFor="travel-mode"
                             className="text-sm font-medium text-foreground"
@@ -371,13 +450,19 @@ export function DistanceInput({
                             value={travelMode}
                             onValueChange={setTravelMode}
                         >
-                            <SelectTrigger id="travel-mode">
-                                <SelectValue />
+                            <SelectTrigger id="travel-mode" className="w-full">
+                                <SelectValue>
+                                    {(value) =>
+                                        TRAVEL_MODE_LABELS[value] ?? value
+                                    }
+                                </SelectValue>
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="walking">Walking</SelectItem>
+                                <SelectItem value="walking">
+                                    {TRAVEL_MODE_LABELS.walking}
+                                </SelectItem>
                                 <SelectItem value="driving">
-                                    Driving / Transit
+                                    {TRAVEL_MODE_LABELS.driving}
                                 </SelectItem>
                             </SelectContent>
                         </Select>
@@ -424,7 +509,7 @@ export function DistanceInput({
                                     value={distanceUnit}
                                     onValueChange={setDistanceUnit}
                                 >
-                                    <SelectTrigger id="distance-unit">
+                                    <SelectTrigger id="distance-unit" className="w-full">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -437,7 +522,7 @@ export function DistanceInput({
                             </div>
                         </div>
                     ) : (
-                        <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid gap-3 sm:grid-cols-2 md:col-span-2">
                             <PlaceCombobox
                                 id="start-place"
                                 label="Start"
@@ -489,6 +574,9 @@ export function DistanceInput({
                             <AnchorLadder
                                 frames={anchorFrames}
                                 distanceUnit={distanceUnit}
+                                focusedFrameId={focusedFrameId}
+                                viewingLandmark={viewingLandmark}
+                                onFocusFrame={onFocusFrame}
                             />
                         </div>
                     ) : (

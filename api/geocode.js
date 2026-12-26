@@ -1,3 +1,11 @@
+import {
+    createRateLimiter,
+    isValidViewbox,
+    parseCoordinates,
+    queryValue,
+    sendJson,
+} from "./_http.js";
+
 const NOMINATIM_BASE_URL =
     process.env.NOMINATIM_BASE_URL || "https://nominatim.openstreetmap.org";
 const NOMINATIM_CONTACT = process.env.NOMINATIM_CONTACT;
@@ -8,15 +16,24 @@ const NOMINATIM_CONTACT = process.env.NOMINATIM_CONTACT;
 // a definitive 504 rather than a wall-clock timeout.
 const UPSTREAM_TIMEOUT_MS = 8000;
 
-function queryValue(value) {
-    return Array.isArray(value) ? value[0] : value;
+let blockedUntil = 0;
+
+const limiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 60,
+    maxBuckets: 2000,
+});
+
+export function _resetBackoffForTest() {
+    blockedUntil = 0;
 }
 
-function sendJson(res, status, body, cacheControl) {
-    res.status(status);
-    res.setHeader("Content-Type", "application/json; charset=utf-8");
-    if (cacheControl) res.setHeader("Cache-Control", cacheControl);
-    res.json(body);
+export function _resetRateLimitForTest() {
+    limiter.reset();
+}
+
+export function _setBlockedUntilForTest(time) {
+    blockedUntil = time;
 }
 
 function upstreamUrl(mode, query) {
@@ -29,11 +46,12 @@ function upstreamUrl(mode, query) {
 
     url.searchParams.set("format", "jsonv2");
     url.searchParams.set("accept-language", "en");
+    url.searchParams.set("addressdetails", "1");
 
     if (mode === "reverse") {
-        url.searchParams.set("lat", query.lat);
-        url.searchParams.set("lon", query.lon);
-        url.searchParams.set("zoom", "10");
+        url.searchParams.set("lat", String(query.lat));
+        url.searchParams.set("lon", String(query.lng));
+        url.searchParams.set("zoom", "14");
     } else {
         url.searchParams.set("q", query.q);
         url.searchParams.set("limit", "5");
@@ -49,27 +67,8 @@ export default async function handler(req, res) {
         return sendJson(res, 405, { error: "Method not allowed" });
     }
 
-    const mode = queryValue(req.query?.mode) || "search";
-    const q = String(queryValue(req.query?.q) || "").trim();
-
-    if (mode === "search" && q.length < 2) {
-        return sendJson(res, 400, {
-            code: "INVALID_QUERY",
-            error: "Enter at least two characters to search for a location.",
-        });
-    }
-
-    const lat = queryValue(req.query?.lat);
-    const lon = queryValue(req.query?.lon);
-    if (
-        mode === "reverse" &&
-        (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon)))
-    ) {
-        return sendJson(res, 400, {
-            code: "INVALID_COORDINATES",
-            error: "Valid coordinates are required.",
-        });
-    }
+    const query = req.query || {};
+    const mode = queryValue(query.mode) || "search";
 
     if (mode !== "search" && mode !== "reverse") {
         return sendJson(res, 400, {
@@ -78,31 +77,74 @@ export default async function handler(req, res) {
         });
     }
 
+    const q = String(queryValue(query.q) || "").trim();
+    if (mode === "search" && q.length < 2) {
+        return sendJson(res, 400, {
+            code: "INVALID_QUERY",
+            error: "Enter at least two characters to search for a location.",
+        });
+    }
+
+    const viewbox = queryValue(query.viewbox);
+    if (mode === "search" && !isValidViewbox(viewbox)) {
+        return sendJson(res, 400, {
+            code: "INVALID_VIEWBOX",
+            error: "Invalid search viewbox.",
+        });
+    }
+
+    let coords = null;
+    if (mode === "reverse") {
+        coords = parseCoordinates(queryValue(query.lat), queryValue(query.lon));
+        if (!coords) {
+            return sendJson(res, 400, {
+                code: "INVALID_COORDINATES",
+                error: "Valid coordinates are required.",
+            });
+        }
+    }
+
+    const now = Date.now();
+    if (now < blockedUntil) {
+        const retryAfter = Math.max(1, Math.ceil((blockedUntil - now) / 1000));
+        res.setHeader("Retry-After", String(retryAfter));
+        return sendJson(res, 429, {
+            code: "RATE_LIMITED",
+            error: "Location search is busy. Try again in a moment.",
+        });
+    }
+
+    const rate = limiter.check(req, now);
+    if (rate.limited) {
+        res.setHeader("Retry-After", String(rate.retryAfter));
+        return sendJson(res, 429, {
+            code: "RATE_LIMITED",
+            error: "Too many location searches. Try again in a minute.",
+        });
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
     try {
         const headers = {
             Accept: "application/json",
             "User-Agent": `DistanceContext/1.0${NOMINATIM_CONTACT ? ` (${NOMINATIM_CONTACT})` : ""}`,
         };
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
-        let upstream;
-        try {
-            upstream = await fetch(
-                upstreamUrl(mode, {
-                    q,
-                    lat,
-                    lon,
-                    viewbox: queryValue(req.query?.viewbox),
-                }),
-                { headers, signal: controller.signal },
-            );
-        } finally {
-            clearTimeout(timeout);
-        }
+        const upstream = await fetch(
+            upstreamUrl(mode, {
+                q,
+                lat: coords?.lat,
+                lng: coords?.lng,
+                viewbox,
+            }),
+            { headers, signal: controller.signal },
+        );
 
         if (upstream.status === 429) {
-            const retryAfter = upstream.headers.get("retry-after");
-            if (retryAfter) res.setHeader("Retry-After", retryAfter);
+            const retryHeader = upstream.headers?.get?.("retry-after");
+            const waitSec = Math.max(5, parseInt(retryHeader, 10) || 30);
+            blockedUntil = Date.now() + waitSec * 1000;
+            res.setHeader("Retry-After", String(waitSec));
             return sendJson(res, 429, {
                 code: "RATE_LIMITED",
                 error: "Location search is busy. Try again in a moment.",
@@ -116,7 +158,19 @@ export default async function handler(req, res) {
             });
         }
 
-        const data = await upstream.json();
+        let data;
+        try {
+            data = await upstream.json();
+        } catch (err) {
+            if (err?.name === "AbortError" || controller.signal.aborted) {
+                throw err;
+            }
+            return sendJson(res, 502, {
+                code: "INVALID_RESPONSE",
+                error: "Location search returned an invalid response.",
+            });
+        }
+
         if (mode === "search" && !Array.isArray(data)) {
             return sendJson(res, 502, {
                 code: "INVALID_RESPONSE",
@@ -131,6 +185,13 @@ export default async function handler(req, res) {
             });
         }
 
+        if (mode === "reverse" && (!data || typeof data !== "object" || data.error)) {
+            return sendJson(res, 404, {
+                code: "NOT_FOUND",
+                error: "Location was not found.",
+            });
+        }
+
         return sendJson(
             res,
             200,
@@ -140,7 +201,7 @@ export default async function handler(req, res) {
     } catch (err) {
         // An abort from the timeout above is a definitive "took too long",
         // distinct from a genuine upstream/network failure.
-        if (err?.name === "AbortError") {
+        if (err?.name === "AbortError" || controller.signal.aborted) {
             return sendJson(res, 504, {
                 code: "TIMEOUT",
                 error: "Location search took too long. Try again.",
@@ -150,5 +211,7 @@ export default async function handler(req, res) {
             code: "NETWORK_ERROR",
             error: "Location search is unavailable. Check your connection and try again.",
         });
+    } finally {
+        clearTimeout(timeout);
     }
 }

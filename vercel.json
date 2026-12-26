@@ -1,0 +1,10 @@
+{
+  "functions": {
+    "api/places.js": {
+      "maxDuration": 30
+    },
+    "api/geocode.js": {
+      "maxDuration": 15
+    }
+  }
+}

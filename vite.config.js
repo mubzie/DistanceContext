@@ -2,69 +2,34 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import placesHandler from "./api/places.js";
+import geocodeHandler from "./api/geocode.js";
 
-function geocodeDevProxy() {
+function apiDevProxy(pathPrefix, handler, fallbackError) {
   return {
-    name: "distance-context-geocode-proxy",
+    name: `distance-context-${pathPrefix.replace(/\W+/g, "-")}-proxy`,
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (!req.url?.startsWith("/api/geocode")) {
+        const requestUrl = new URL(req.url || "/", "http://localhost");
+        if (requestUrl.pathname !== pathPrefix) {
           next();
           return;
         }
 
+        req.query = Object.fromEntries(requestUrl.searchParams.entries());
         try {
-          const requestUrl = new URL(req.url, "http://localhost");
-          const mode = requestUrl.searchParams.get("mode") || "search";
-          const upstream = new URL(
-            mode === "reverse" ? "/reverse" : "/search",
-            "https://nominatim.openstreetmap.org",
-          );
-
-          upstream.searchParams.set("format", "jsonv2");
-          upstream.searchParams.set("accept-language", "en");
-          if (mode === "reverse") {
-            upstream.searchParams.set(
-              "lat",
-              requestUrl.searchParams.get("lat") || "",
-            );
-            upstream.searchParams.set(
-              "lon",
-              requestUrl.searchParams.get("lon") || "",
-            );
-            upstream.searchParams.set("zoom", "10");
-          } else {
-            upstream.searchParams.set(
-              "q",
-              requestUrl.searchParams.get("q") || "",
-            );
-            upstream.searchParams.set("limit", "5");
-            const viewbox = requestUrl.searchParams.get("viewbox");
-            if (viewbox) upstream.searchParams.set("viewbox", viewbox);
-          }
-
-          const upstreamResponse = await fetch(upstream, {
-            headers: {
-              Accept: "application/json",
-              "User-Agent": "DistanceContext/1.0 (local development)",
-            },
-          });
-          res.statusCode = upstreamResponse.status;
-          res.setHeader(
-            "Content-Type",
-            upstreamResponse.headers.get("content-type") ||
-              "application/json; charset=utf-8",
-          );
-          res.end(await upstreamResponse.text());
+          await handler(req, res);
         } catch {
-          res.statusCode = 502;
-          res.setHeader("Content-Type", "application/json; charset=utf-8");
-          res.end(
-            JSON.stringify({
-              code: "NETWORK_ERROR",
-              error: "Location search is unavailable. Check your connection and try again.",
-            }),
-          );
+          if (!res.headersSent) {
+            res.statusCode = 502;
+            res.setHeader("Content-Type", "application/json; charset=utf-8");
+            res.end(
+              JSON.stringify({
+                code: "NETWORK_ERROR",
+                error: fallbackError,
+              }),
+            );
+          }
         }
       });
     },
@@ -72,7 +37,20 @@ function geocodeDevProxy() {
 }
 
 export default defineConfig({
-  plugins: [geocodeDevProxy(), tailwindcss(), react()],
+  plugins: [
+    apiDevProxy(
+      "/api/places",
+      placesHandler,
+      "Nearby search is unavailable. Check your connection and try again.",
+    ),
+    apiDevProxy(
+      "/api/geocode",
+      geocodeHandler,
+      "Location search is unavailable. Check your connection and try again.",
+    ),
+    tailwindcss(),
+    react(),
+  ],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
@@ -82,11 +60,12 @@ export default defineConfig({
     exclude: ["maplibre-gl"],
   },
   // Unit tests cover the pure util layer only (distance, format, place
-  // matching, anchors) so they need no DOM — keep `environment: "node"` and
-  // avoid a jsdom dependency until hook/component tests are actually wanted.
+  // matching, anchors) and api handlers so they need no DOM — keep
+  // `environment: "node"` and avoid a jsdom dependency until hook/component
+  // tests are actually wanted.
   test: {
     environment: "node",
-    include: ["src/**/*.test.js"],
+    include: ["src/**/*.test.js", "tests/api/**/*.test.js"],
     restoreMocks: true,
   },
 });

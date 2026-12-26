@@ -14,7 +14,11 @@ import { buildAnchorFrames } from "../utils/anchor";
 //   - Area features (squares, parks, buildings) are closed OSM ways whose first
 //     node equals their last, which would measure as ~0 km.
 //   - Named roads are split across many OSM ways, so one way measures a
-//     fragment of the road rather than the road people picture.
+//     fragment rather than the road people picture. Ikorodu Road is the
+//     exception: its longest single way is 5.4 km, so the span uses the A1
+//     termini (Jibowu end of way/133803796, Ikorodu end of way/134580937),
+//     measured 2026-11-13. spanKm stays the straight line between those ends,
+//     not the driven length (about 24.5 km), so it matches the other landmarks.
 //   - way/207402234 "Carter Bridge" measures 0.559 km, i.e. one segment of the
 //     crossing, not the crossing. Left out rather than under-claimed.
 const LANDMARKS = [
@@ -33,6 +37,15 @@ const LANDMARKS = [
         osm: "way/10561240",
         a: { lat: 6.4599959, lng: 3.382649 },
         b: { lat: 6.4853854, lng: 3.3651089 },
+    },
+    {
+        id: "lm_ikorodu_road",
+        name: "Ikorodu Road",
+        region: "Lagos",
+        // Terminal ways of the A1 corridor, not a single fragment.
+        osm: "way/133803796+way/134580937",
+        a: { lat: 6.5154232, lng: 3.3649406 },
+        b: { lat: 6.6203739, lng: 3.5033085 },
     },
 ];
 

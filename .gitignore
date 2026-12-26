@@ -10,4 +10,7 @@ pnpm-debug.log*
 .idea/
 .vscode/
 .vercel
+.cache/
 .env*.local
+test-results/
+playwright-report/

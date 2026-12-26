@@ -1,23 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGeolocation } from "./useGeolocation";
 import { useNearbyPlaces } from "./useNearbyPlaces";
+import {
+    loadSouthWestPlaces,
+    useSouthWestPlaces,
+} from "./useSouthWestPlaces";
 import { useGeocodedPlace } from "./useGeocodedPlace";
 import { useAnchors } from "./useAnchors";
 import {
     DEFAULT_FRAME_LIMIT,
     buildAnchorFrames,
     framePhrase,
+    isDistinctAnchor,
 } from "../utils/anchor";
 import { landmarkFrames } from "../data/landmarks";
 import { haversineDistanceKm, toKilometers } from "../utils/distance";
 import { formatDistance, formatTime } from "../utils/format";
-import { mergePlaceLists } from "../utils/placeMatch";
+import { bestLocalMatch, mergePlaceLists } from "../utils/placeMatch";
+import { getPlacesStatus } from "../utils/placesStatus";
 import { LAGOS_PLACES } from "../data/lagosPlaces";
 import {
     reverseGeocode,
     forwardGeocode,
     locationViewbox,
 } from "../utils/geocode";
+import { findKnownLocation } from "../data/knownLocations";
+import { findStaticPlace as findStaticPlaceInDataset } from "../utils/staticPlaces";
+import {
+    clearManualLocation,
+    isUsableLocation,
+    loadManualLocation,
+    saveManualLocation,
+    shouldUseLagosFallback,
+} from "../utils/location";
+import { fetchOsrmRoute } from "../utils/routing";
 
 const speedByMode = {
     walking: 5,
@@ -25,13 +41,8 @@ const speedByMode = {
 };
 
 const LAGOS_CENTER = { lat: 6.5244, lng: 3.3792 };
-
-// Within this distance of central Lagos the curated place index is a valid
-// stand-in for live nearby data. Farther away it would present Lagos routes as
-// "nearby context" for places it isn't, so the fallback is deliberately
-// limited to the app's home region.
-const LAGOS_FALLBACK_RADIUS_KM = 50;
 const PREFS_KEY = "dc_prefs";
+const EMPTY_PLACES = [];
 
 // Local-context guardrail: routes between places farther apart than this are
 // outside the app's purpose (and would produce absurd OSRM fetches), so they
@@ -52,7 +63,32 @@ function loadPrefs() {
     }
 }
 
-export function useDistanceContext() {
+function savePrefs(prefs) {
+    try {
+        localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    } catch {
+        // Ignore: preferences degrade to session-only when storage is unavailable.
+    }
+}
+
+export function useDistanceContext({ autoLocate = true } = {}) {
+    const [savedManualLocation] = useState(loadManualLocation);
+    const initialLocation = useMemo(
+        () =>
+            savedManualLocation
+                ? {
+                      lat: savedManualLocation.lat,
+                      lng: savedManualLocation.lng,
+                      accuracyMeters: null,
+                      source: "manual",
+                  }
+                : null,
+        [savedManualLocation],
+    );
+    const handleUsableGpsFix = useCallback(() => {
+        setPendingManualRegion(null);
+        clearManualLocation();
+    }, []);
     const {
         location: geoLocation,
         loading: geoLoading,
@@ -61,52 +97,96 @@ export function useDistanceContext() {
         accuracyMeters,
         requestLocation,
         setManualLocation,
-    } = useGeolocation();
+    } = useGeolocation({
+        autoStart: autoLocate && !savedManualLocation,
+        initialLocation,
+        onUsableGpsFix: handleUsableGpsFix,
+    });
 
     // No implicit default location: context only exists once a confirmed GPS
-    // fix or a manual location exists. The map keeps its own display-only
-    // fallback center, but nearby places and context never assume Lagos.
-    const hasLocation = Boolean(geoLocation);
-    const activeLocation = geoLocation ?? null;
+    // fix or a manual location exists. Unusable fixes (accuracy > 2 km) are
+    // gated out so a coarse network guess never produces a false map pin,
+    // false places fetch, or incorrect regional context.
+    const locationUsable = isUsableLocation(geoLocation);
+    const activeLocation = locationUsable ? geoLocation : null;
+    const hasLocation = Boolean(activeLocation);
+
+    const [locationName, setLocationName] = useState(
+        savedManualLocation?.name ?? "",
+    );
+    const [locationRegion, setLocationRegion] = useState(
+        savedManualLocation
+            ? {
+                  state: savedManualLocation.state ?? null,
+                  stateCode: savedManualLocation.stateCode ?? null,
+              }
+            : null,
+    );
+    const [pendingManualRegion, setPendingManualRegion] = useState(() =>
+        savedManualLocation &&
+        !savedManualLocation.state &&
+        !savedManualLocation.stateCode
+            ? {
+                  lat: savedManualLocation.lat,
+                  lng: savedManualLocation.lng,
+                  name: savedManualLocation.name,
+              }
+            : null,
+    );
+    const [locationSearchLoading, setLocationSearchLoading] = useState(false);
+    const [locationSearchError, setLocationSearchError] = useState(null);
+    const locationSearchIdRef = useRef(0);
+    const locationSearchAbortRef = useRef(null);
 
     const {
         places: remotePlaces,
-        loading: placesLoading,
+        loading: remotePlacesLoading,
         error: remotePlacesError,
         retry: retryPlaces,
     } = useNearbyPlaces(activeLocation);
 
-    // Live places win; when they're missing or stale-failed inside the Lagos
-    // region, the curated index keeps distance mode (pairs, suggestions,
-    // autocomplete) working instead of going silently blank.
-    const useCuratedFallback = useMemo(() => {
+    const {
+        places: staticPlaces,
+        loading: staticPlacesLoading,
+        findPlace: findStaticPlace,
+    } = useSouthWestPlaces(activeLocation, locationRegion?.stateCode);
+
+    // Curated Lagos places and landmarks only apply when the user is confirmed
+    // to be in Lagos State (NG-LA) and within 50 km of central Lagos.
+    const useLagosCurated = useMemo(() => {
         if (!activeLocation) return false;
-        return (
-            haversineDistanceKm(
-                [activeLocation.lat, activeLocation.lng],
-                [LAGOS_CENTER.lat, LAGOS_CENTER.lng],
-            ) <= LAGOS_FALLBACK_RADIUS_KM
+        const distanceKm = haversineDistanceKm(
+            [activeLocation.lat, activeLocation.lng],
+            [LAGOS_CENTER.lat, LAGOS_CENTER.lng],
         );
-    }, [activeLocation]);
+        return shouldUseLagosFallback({
+            state: locationRegion?.state,
+            stateCode: locationRegion?.stateCode,
+            distanceKm,
+        });
+    }, [activeLocation, locationRegion]);
 
     const nearbyPlaces = useMemo(() => {
-        if (!activeLocation || !useCuratedFallback) return remotePlaces ?? [];
-        return mergePlaceLists(remotePlaces ?? [], LAGOS_PLACES);
-    }, [activeLocation, remotePlaces, useCuratedFallback]);
+        if (!activeLocation) return [];
+        return mergePlaceLists(
+            remotePlaces ?? [],
+            staticPlaces,
+            useLagosCurated ? LAGOS_PLACES : [],
+        );
+    }, [activeLocation, remotePlaces, staticPlaces, useLagosCurated]);
 
-    // When the curated index is standing in, the API failure is downgraded to
-    // a notice (context still works) instead of a blocking error. Without a
-    // confirmed location there is no places error at all — the UI shows its
-    // own location-required state.
-    const placesFallback =
-        hasLocation && useCuratedFallback && Boolean(remotePlacesError);
-    const placesError =
-        hasLocation && !placesFallback ? remotePlacesError : null;
-
-    const [locationName, setLocationName] = useState("");
-    const [locationQuery, setLocationQuery] = useState("");
-    const [locationSearchLoading, setLocationSearchLoading] = useState(false);
-    const [locationSearchError, setLocationSearchError] = useState(null);
+    // Static data must win over the live loading state: when saved places are
+    // available, show the local list immediately and let the live request fill
+    // in later. The fallback notice only appears after a live failure.
+    const { placesLoading, placesFallback, placesError } = getPlacesStatus({
+        hasLocation,
+        remotePlaces,
+        remotePlacesLoading,
+        remotePlacesError,
+        staticPlaces,
+        staticPlacesLoading,
+        useLagosCurated,
+    });
 
     const saved = loadPrefs();
 
@@ -118,6 +198,7 @@ export function useDistanceContext() {
     const [travelMode, setTravelMode] = useState(saved.travelMode ?? "walking");
     const [customStart, setCustomStart] = useState("");
     const [customEnd, setCustomEnd] = useState("");
+    const [selectedAnchor, setSelectedAnchor] = useState(null);
 
     // Session-only: suggestions are a first-run affordance. Once the user
     // enters a distance or picks a suggestion, they never come back until a
@@ -136,57 +217,235 @@ export function useDistanceContext() {
     } = useAnchors();
 
     useEffect(() => {
-        localStorage.setItem(
-            PREFS_KEY,
-            JSON.stringify({ travelMode, distanceUnit }),
-        );
+        savePrefs({ travelMode, distanceUnit });
     }, [travelMode, distanceUnit]);
 
     useEffect(() => {
         if (!activeLocation) {
             setLocationName("");
+            setLocationRegion(null);
+            setPendingManualRegion(null);
             return;
         }
-        reverseGeocode(activeLocation.lat, activeLocation.lng)
-            .then((result) => setLocationName(result.name))
-            .catch(() =>
-                setLocationName(
-                    `${activeLocation.lat.toFixed(2)}°N, ${activeLocation.lng.toFixed(2)}°E`,
-                ),
-            );
-    }, [activeLocation?.lat, activeLocation?.lng]);
+
+        if (locationSource === "manual") {
+            return;
+        }
+
+        // A new coordinate invalidates the previous area and region. Clear
+        // them before the request so the curated Lagos fallback stays off
+        // until the new region resolves; otherwise a previous Lagos name or
+        // region can linger over a new Ogun fix for the geocode timeout.
+        setLocationName("");
+        setLocationRegion(null);
+        setPendingManualRegion(null);
+
+        const controller = new AbortController();
+
+        reverseGeocode(activeLocation.lat, activeLocation.lng, {
+            signal: controller.signal,
+        })
+            .then((result) => {
+                if (controller.signal.aborted) return;
+                setLocationName(result.name);
+                setLocationRegion({
+                    state: result.state ?? null,
+                    stateCode: result.stateCode ?? null,
+                });
+            })
+            .catch(() => {
+                if (controller.signal.aborted) return;
+                const latStr = `${Math.abs(activeLocation.lat).toFixed(2)}°${activeLocation.lat >= 0 ? "N" : "S"}`;
+                const lngStr = `${Math.abs(activeLocation.lng).toFixed(2)}°${activeLocation.lng >= 0 ? "E" : "W"}`;
+                setLocationName(`${latStr}, ${lngStr}`);
+                setLocationRegion(null);
+            });
+
+        return () => {
+            controller.abort();
+        };
+    }, [activeLocation?.lat, activeLocation?.lng, locationSource]);
+
+    // Enrich manual selections whose source list lacks state metadata (e.g.
+    // curated LAGOS_PLACES entries like "Ikeja GRA" or Overpass POIs) so
+    // regional curation stays accurate without hardcoding NG-LA for Ogun towns.
+    useEffect(() => {
+        if (locationSource !== "manual" || !pendingManualRegion) return;
+
+        const { lat, lng, name } = pendingManualRegion;
+        const controller = new AbortController();
+
+        reverseGeocode(lat, lng, { signal: controller.signal })
+            .then((result) => {
+                if (controller.signal.aborted) return;
+                const state = result.state ?? null;
+                const stateCode = result.stateCode ?? null;
+                if (state || stateCode) {
+                    setLocationRegion({ state, stateCode });
+                    saveManualLocation({ lat, lng, name, state, stateCode });
+                }
+                setPendingManualRegion(null);
+            })
+            .catch(() => {
+                if (controller.signal.aborted) return;
+                setPendingManualRegion(null);
+            });
+
+        return () => {
+            controller.abort();
+        };
+    }, [locationSource, pendingManualRegion]);
 
     useEffect(() => {
+        setSelectedAnchor(null);
         setCustomStart("");
         setCustomEnd("");
     }, [activeLocation?.lat, activeLocation?.lng]);
 
+    const updateCustomStart = useCallback((value) => {
+        setSelectedAnchor(null);
+        setCustomStart(value);
+    }, []);
+
+    const updateCustomEnd = useCallback((value) => {
+        setSelectedAnchor(null);
+        setCustomEnd(value);
+    }, []);
+
+    const selectAnchorRoute = useCallback((anchor) => {
+        if (!anchor?.a || !anchor?.b) return;
+        setSelectedAnchor(anchor);
+        setHasStartedContext(true);
+        setMode("route");
+        setCustomStart(anchor.a.name);
+        setCustomEnd(anchor.b.name);
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            locationSearchAbortRef.current?.abort();
+        };
+    }, []);
+
+    const clearLocationSearchError = useCallback(() => {
+        setLocationSearchError(null);
+    }, []);
+
+    const cancelLocationSearch = useCallback(() => {
+        locationSearchIdRef.current += 1;
+        locationSearchAbortRef.current?.abort();
+        locationSearchAbortRef.current = null;
+        setLocationSearchLoading(false);
+        setLocationSearchError(null);
+    }, []);
+
     const handleLocationSearch = useCallback(
         async (query) => {
-            if (!query.trim()) return false;
+            const trimmed = query.trim();
+            if (!trimmed) return false;
+
+            const requestId = ++locationSearchIdRef.current;
+            locationSearchAbortRef.current?.abort();
+            const controller = new AbortController();
+            locationSearchAbortRef.current = controller;
+
             setLocationSearchLoading(true);
             setLocationSearchError(null);
             try {
-                const result = await forwardGeocode(query, {
-                    viewbox: activeLocation
-                        ? locationViewbox(activeLocation.lat, activeLocation.lng)
+                const applyLocal = (place, { enrichRegion = false } = {}) => {
+                    if (requestId !== locationSearchIdRef.current) return false;
+                    const state = place.state ?? null;
+                    const stateCode = place.stateCode ?? null;
+                    setManualLocation(place.lat, place.lng);
+                    setLocationName(place.name);
+                    setLocationRegion({ state, stateCode });
+                    setPendingManualRegion(
+                        enrichRegion && !state && !stateCode
+                            ? {
+                                  lat: place.lat,
+                                  lng: place.lng,
+                                  name: place.name,
+                              }
+                            : null,
+                    );
+                    saveManualLocation({
+                        lat: place.lat,
+                        lng: place.lng,
+                        name: place.name,
+                        state,
+                        stateCode,
+                    });
+                    return true;
+                };
+
+                // Local settlements beat Nominatim POIs: "Ogijo" is a
+                // settlement in the static dataset, while Nominatim's top
+                // matches are Ogijo-named POIs addressed to Itamaga village.
+                const knownLocation = findKnownLocation(trimmed);
+                if (knownLocation) return applyLocal(knownLocation);
+
+                const staticMatch = findStaticPlace(trimmed);
+                if (staticMatch) return applyLocal(staticMatch);
+
+                const localMatch = bestLocalMatch(trimmed, [nearbyPlaces]);
+                if (localMatch) {
+                    return applyLocal(localMatch.place, { enrichRegion: true });
+                }
+
+                const searchAnchor = geoLocation ?? activeLocation;
+                try {
+                    const staticDataset = await loadSouthWestPlaces();
+                    if (
+                        controller.signal.aborted ||
+                        requestId !== locationSearchIdRef.current
+                    ) {
+                        return false;
+                    }
+                    const lazyStaticMatch = findStaticPlaceInDataset(
+                        staticDataset,
+                        trimmed,
+                        searchAnchor,
+                    );
+                    if (lazyStaticMatch) return applyLocal(lazyStaticMatch);
+                } catch {
+                    // Static dataset failed to load; continue to live geocoding.
+                }
+
+                const result = await forwardGeocode(trimmed, {
+                    signal: controller.signal,
+                    viewbox: searchAnchor
+                        ? locationViewbox(searchAnchor.lat, searchAnchor.lng)
                         : undefined,
                 });
-                setManualLocation(result.lat, result.lng);
-                setLocationName(result.name);
-                setLocationQuery("");
-                return true;
+                return applyLocal(result);
             } catch (err) {
+                if (
+                    err?.name === "AbortError" ||
+                    requestId !== locationSearchIdRef.current
+                ) {
+                    return false;
+                }
                 setLocationSearchError(
                     err.message ||
                         "Location search is unavailable. Check your connection and try again.",
                 );
                 return false;
             } finally {
-                setLocationSearchLoading(false);
+                if (requestId === locationSearchIdRef.current) {
+                    setLocationSearchLoading(false);
+                    if (locationSearchAbortRef.current === controller) {
+                        locationSearchAbortRef.current = null;
+                    }
+                }
             }
         },
-        [activeLocation?.lat, activeLocation?.lng, setManualLocation],
+        [
+            activeLocation,
+            geoLocation,
+            setManualLocation,
+            findStaticPlace,
+            nearbyPlaces,
+        ],
     );
 
     const placePairs = useMemo(() => {
@@ -218,7 +477,15 @@ export function useDistanceContext() {
     // Nominatim (biased toward the active location) so the boxes accept any
     // city or area. The curated index is only consulted when the user is in
     // its region (the Lagos fallback is active).
-    const curatedPlaces = useCuratedFallback ? LAGOS_PLACES : [];
+    const curatedPlaces = useLagosCurated ? LAGOS_PLACES : EMPTY_PLACES;
+    const anchorEndpoints = useMemo(
+        () => anchors.flatMap((anchor) => [anchor.a, anchor.b]),
+        [anchors],
+    );
+    const extraPlaces = useMemo(
+        () => [...curatedPlaces, ...anchorEndpoints],
+        [curatedPlaces, anchorEndpoints],
+    );
     const {
         place: startPlace,
         loading: startPlaceLoading,
@@ -229,7 +496,7 @@ export function useDistanceContext() {
         customStart,
         nearbyPlaces,
         activeLocation,
-        curatedPlaces,
+        extraPlaces,
     );
     const {
         place: endPlace,
@@ -237,33 +504,52 @@ export function useDistanceContext() {
         error: endPlaceError,
         isGeocoded: endIsGeocoded,
         outsideArea: endOutsideArea,
-    } = useGeocodedPlace(customEnd, nearbyPlaces, activeLocation, curatedPlaces);
+    } = useGeocodedPlace(customEnd, nearbyPlaces, activeLocation, extraPlaces);
+
+    const activeSelectedAnchor =
+        selectedAnchor &&
+        mode === "route" &&
+        customStart === selectedAnchor.a.name &&
+        customEnd === selectedAnchor.b.name
+            ? selectedAnchor
+            : null;
+    const resolvedStartPlace = activeSelectedAnchor?.a ?? startPlace;
+    const resolvedEndPlace = activeSelectedAnchor?.b ?? endPlace;
 
     const routeDistanceKm = useMemo(() => {
         if (mode === "route") {
-            if (startPlace && endPlace) {
+            if (resolvedStartPlace && resolvedEndPlace) {
                 return haversineDistanceKm(
-                    [startPlace.lat, startPlace.lng],
-                    [endPlace.lat, endPlace.lng],
+                    [resolvedStartPlace.lat, resolvedStartPlace.lng],
+                    [resolvedEndPlace.lat, resolvedEndPlace.lng],
                 );
             }
             return 0;
         }
         return toKilometers(Number(distanceValue) || 0, distanceUnit);
-    }, [mode, startPlace, endPlace, distanceValue, distanceUnit]);
+    }, [mode, resolvedStartPlace, resolvedEndPlace, distanceValue, distanceUnit]);
 
     // Anchors frame the entered distance against routes the user already knows.
     // They are compared as straight-line spans (the same measure routeDistanceKm
     // uses), never against OSRM road distance, so anchor framing and the
     // "Base route" metric can't contradict each other.
+    // In route mode, exclude the active route itself so pinning a route never
+    // compares it to itself.
     const anchorFrames = useMemo(() => {
         if (!routeDistanceKm) return [];
-        const frames = buildAnchorFrames(routeDistanceKm, anchors);
+        const eligibleAnchors =
+            mode === "route" && resolvedStartPlace && resolvedEndPlace
+                ? anchors.filter((anchor) =>
+                      isDistinctAnchor(anchor, [
+                          { a: resolvedStartPlace, b: resolvedEndPlace },
+                      ]),
+                  )
+                : anchors;
+        const frames = buildAnchorFrames(routeDistanceKm, eligibleAnchors);
         // User anchors take precedence; landmarks only fill the remaining
-        // slots, and only inside the region the curated index covers (the same
-        // gate as curatedPlaces) so Lagos crossings are never presented as
-        // context for somewhere else.
-        if (!useCuratedFallback || frames.length >= DEFAULT_FRAME_LIMIT) {
+        // slots, and strictly inside Lagos State (NG-LA) so Lagos bridges
+        // and roads are never presented as context for Ogun or other states.
+        if (!useLagosCurated || frames.length >= DEFAULT_FRAME_LIMIT) {
             return frames;
         }
         return [
@@ -273,7 +559,14 @@ export function useDistanceContext() {
                 excludeIds: frames.map((frame) => frame.anchor.id),
             }),
         ];
-    }, [anchors, routeDistanceKm, useCuratedFallback]);
+    }, [
+        anchors,
+        mode,
+        resolvedStartPlace,
+        resolvedEndPlace,
+        routeDistanceKm,
+        useLagosCurated,
+    ]);
 
     const primaryAnchorFrame = anchorFrames[0] ?? null;
 
@@ -282,22 +575,22 @@ export function useDistanceContext() {
     // and no summary/map route is produced; the input shows the reason.
     const routeTooFar =
         mode === "route" &&
-        startPlace &&
-        endPlace &&
+        resolvedStartPlace &&
+        resolvedEndPlace &&
         routeDistanceKm > MAX_ROUTE_KM;
 
     const contextualRoute = useMemo(() => {
         if (mode === "route") {
             if (routeTooFar) return null;
-            if (startPlace && endPlace) {
+            if (resolvedStartPlace && resolvedEndPlace) {
                 return {
-                    start: startPlace.name,
-                    end: endPlace.name,
-                    startCoords: [startPlace.lat, startPlace.lng],
-                    endCoords: [endPlace.lat, endPlace.lng],
+                    start: resolvedStartPlace.name,
+                    end: resolvedEndPlace.name,
+                    startCoords: [resolvedStartPlace.lat, resolvedStartPlace.lng],
+                    endCoords: [resolvedEndPlace.lat, resolvedEndPlace.lng],
                     baseDistanceKm: haversineDistanceKm(
-                        [startPlace.lat, startPlace.lng],
-                        [endPlace.lat, endPlace.lng],
+                        [resolvedStartPlace.lat, resolvedStartPlace.lng],
+                        [resolvedEndPlace.lat, resolvedEndPlace.lng],
                     ),
                 };
             }
@@ -317,7 +610,14 @@ export function useDistanceContext() {
             );
             return currentDelta < bestDelta ? pair : best;
         });
-    }, [mode, startPlace, endPlace, placePairs, routeDistanceKm]);
+    }, [
+        mode,
+        routeTooFar,
+        resolvedStartPlace,
+        resolvedEndPlace,
+        placePairs,
+        routeDistanceKm,
+    ]);
 
     const routeSuggestions = useMemo(() => {
         if (!placePairs.length) return [];
@@ -348,6 +648,10 @@ export function useDistanceContext() {
     const abortRef = useRef(null);
 
     const baseDistanceKm = contextualRoute?.baseDistanceKm ?? 0;
+    // Closest-pair matching forces this near 1 wherever places are dense
+    // (every Lagos input from 1–100 km formats as 1.0x). It is only useful
+    // in the sentence below, when the nearest real pair is actually much
+    // shorter than the distance entered.
     const multiplier = baseDistanceKm ? routeDistanceKm / baseDistanceKm : 1;
     const speed = speedByMode[travelMode];
 
@@ -420,8 +724,6 @@ export function useDistanceContext() {
         });
     }, [mapRoute, addAnchor]);
 
-    const displayedMultiplier = Math.max(1, Math.round(multiplier));
-
     const osrmProfile = travelMode === "walking" ? "foot" : "driving";
 
     // Stable key for the route fetch: the pair coordinates + profile. Typing a
@@ -434,6 +736,11 @@ export function useDistanceContext() {
 
     useEffect(() => {
         if (!routeKey || !mapRoute?.startCoords || !mapRoute?.endCoords) {
+            if (abortRef.current) {
+                abortRef.current.abort();
+                abortRef.current = null;
+            }
+            setIsRouteLoading(false);
             setActualRouteCoords(null);
             setActualRouteKm(null);
             return;
@@ -444,41 +751,45 @@ export function useDistanceContext() {
         setActualRouteCoords(null);
         setActualRouteKm(null);
 
-        const startLng = mapRoute.startCoords[1];
-        const startLat = mapRoute.startCoords[0];
-        const endLng = mapRoute.endCoords[1];
-        const endLat = mapRoute.endCoords[0];
-
         if (abortRef.current) abortRef.current.abort();
         const controller = new AbortController();
         abortRef.current = controller;
 
         setIsRouteLoading(true);
 
-        fetch(
-            `https://router.project-osrm.org/route/v1/${osrmProfile}/${startLng},${startLat}%3B${endLng},${endLat}?overview=full&geometries=geojson&alternatives=false`,
-            { signal: controller.signal },
-        )
-            .then((res) => res.json())
-            .then((data) => {
-                if (data.code === "Ok" && data.routes?.length > 0) {
-                    const osrmRoute = data.routes[0];
-                    setActualRouteCoords(osrmRoute.geometry.coordinates);
-                    setActualRouteKm(osrmRoute.distance / 1000);
+        fetchOsrmRoute(osrmProfile, mapRoute.startCoords, mapRoute.endCoords, {
+            signal: controller.signal,
+        })
+            .then((result) => {
+                if (abortRef.current !== controller) return;
+                if (result) {
+                    setActualRouteCoords(result.coords);
+                    setActualRouteKm(result.distanceKm);
                 } else {
                     setActualRouteCoords(null);
                     setActualRouteKm(null);
                 }
             })
             .catch((err) => {
-                if (err.name !== "AbortError") {
+                if (abortRef.current !== controller) return;
+                if (err?.name !== "AbortError") {
                     setActualRouteCoords(null);
                     setActualRouteKm(null);
                 }
             })
             .finally(() => {
-                setIsRouteLoading(false);
+                if (abortRef.current === controller) {
+                    abortRef.current = null;
+                    setIsRouteLoading(false);
+                }
             });
+
+        return () => {
+            controller.abort();
+            if (abortRef.current === controller) {
+                abortRef.current = null;
+            }
+        };
         // Deps are the stable pair key + profile; `mapRoute` is derived from the
         // same coordinates, so this closure is always current when it runs.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -494,9 +805,10 @@ export function useDistanceContext() {
         travelMode,
         setTravelMode,
         customStart,
-        setCustomStart,
+        setCustomStart: updateCustomStart,
         customEnd,
-        setCustomEnd,
+        setCustomEnd: updateCustomEnd,
+        selectAnchorRoute,
         startPlaceLoading,
         startPlaceError,
         endPlaceLoading,
@@ -508,9 +820,11 @@ export function useDistanceContext() {
         routeTooFar,
         maxRouteKm: MAX_ROUTE_KM,
 
-        userLocation: geoLocation,
+        userLocation: activeLocation,
         activeLocation,
         hasLocation,
+        locationUsable,
+        locationRegion,
         locationSource,
         accuracyMeters,
         requestLocation,
@@ -523,18 +837,16 @@ export function useDistanceContext() {
         retryPlaces,
 
         locationName,
-        locationQuery,
-        setLocationQuery,
         locationSearchLoading,
         locationSearchError,
+        clearLocationSearchError,
+        cancelLocationSearch,
         handleLocationSearch,
 
         routeSuggestions,
         routeDistanceKm,
         displayDistanceKm,
         baseDistanceKm,
-        multiplier,
-        displayedMultiplier,
         estimatedMinutes,
         summary,
         mapRoute,
