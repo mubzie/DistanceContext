@@ -95,9 +95,9 @@ export function WelcomeModal({
                                     <Dialog.Description className="text-pretty text-sm leading-relaxed text-muted-foreground">
                                         12 km is easy to read and hard to feel.
                                         Enter a distance or pick two places and
-                                        we&rsquo;ll translate it into roads you
-                                        already know &mdash; with honest walking
-                                        and driving times.
+                                        the app will translate it into roads you
+                                        already know, with honest walking and
+                                        driving times.
                                     </Dialog.Description>
                                 </div>
 
