@@ -56,10 +56,14 @@ export default function App() {
         setWelcomeOpen(nextOpen);
     };
 
-    const handleWelcomeUseLocation = () => {
+    const handleRequestLocation = () => {
         writeStorageFlag(AUTO_LOCATE_KEY);
-        dismissWelcome();
         context.requestLocation();
+    };
+
+    const handleWelcomeUseLocation = () => {
+        dismissWelcome();
+        handleRequestLocation();
     };
 
     const handleWelcomeSetManually = () => {
@@ -104,7 +108,7 @@ export default function App() {
     return (
         <main className="h-screen overflow-hidden relative bg-[radial-gradient(circle_at_top,_rgba(148,163,184,0.18),_transparent_38%)]">
             <div className="mx-auto flex flex-col md:flex-row h-full w-full">
-                <div className="md:sticky md:top-0 h-[40vh] md:h-screen w-full md:w-[min(600px,45vw)] md:order-last shrink-0 overflow-hidden">
+                <div className="md:sticky md:top-0 h-[40vh] min-h-[192px] md:h-screen md:min-h-0 w-full md:w-[min(600px,45vw)] md:order-last shrink-0 overflow-hidden">
                     <Suspense
                         fallback={
                             <Card className="h-full w-full rounded-none">
@@ -147,6 +151,7 @@ export default function App() {
                     <div className="mx-auto my-auto w-full max-w-[600px] flex flex-col gap-6">
                         <DistanceInput
                             {...context}
+                            requestLocation={handleRequestLocation}
                             focusedFrameId={focusedFrameId}
                             viewingLandmark={viewingLandmark}
                             onFocusFrame={onFocusFrame}

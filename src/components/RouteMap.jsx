@@ -1124,7 +1124,8 @@ export function RouteMap({
 }
 
 const MOBILE_ACTION_ROW_FALLBACK_BOTTOM = 52; // top-3 (12px) + h-10 (40px)
-const MOBILE_MARKER_CLEARANCE = 12; // 8px marker radius (h-4 w-4) + 4px gap
+const MOBILE_MARKER_RADIUS_PX = 8; // h-4 w-4 marker
+const MOBILE_MARKER_CLEARANCE = MOBILE_MARKER_RADIUS_PX + 4;
 const MIN_FIT_BAND_PX = 40;
 
 export function getRouteFitPadding(
@@ -1150,12 +1151,13 @@ export function getRouteFitPadding(
 
     const rowBottom =
         actionBottom > 0 ? actionBottom : MOBILE_ACTION_ROW_FALLBACK_BOTTOM;
+    const minClearTop = Math.ceil(rowBottom + MOBILE_MARKER_RADIUS_PX);
     const desiredTop = Math.ceil(rowBottom + MOBILE_MARKER_CLEARANCE);
     const desiredBottom = height
         ? Math.min(52, Math.round(height * 0.19))
         : 48;
     const maxTop = height
-        ? Math.max(rowBottom, height - desiredBottom - MIN_FIT_BAND_PX)
+        ? Math.max(minClearTop, height - desiredBottom - MIN_FIT_BAND_PX)
         : desiredTop;
 
     return {

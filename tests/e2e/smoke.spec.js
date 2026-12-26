@@ -567,4 +567,148 @@ test.describe("DistanceContext smoke tests", () => {
         const box = await popup.boundingBox();
         expect(box?.height ?? 0).toBeGreaterThan(24);
     });
+
+    test("location bar Use my location persists opt-in and auto-locates on reload", async ({
+        page,
+    }) => {
+        await seedStorage(page, { dc_seen_welcome: "1" });
+
+        await page.addInitScript(() => {
+            window.__dcGeoCalls = 0;
+            const sendFix = (onSuccess) => {
+                window.__dcGeoCalls += 1;
+                setTimeout(() => {
+                    onSuccess({
+                        coords: {
+                            latitude: 7.3776,
+                            longitude: 3.9059,
+                            accuracy: 50,
+                        },
+                    });
+                }, 10);
+            };
+            navigator.geolocation.watchPosition = (onSuccess) => {
+                sendFix(onSuccess);
+                return 1;
+            };
+            navigator.geolocation.getCurrentPosition = (onSuccess) => {
+                sendFix(onSuccess);
+            };
+            navigator.geolocation.clearWatch = () => {};
+        });
+
+        await page.route("**/api/places**", (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                body: JSON.stringify(IBADAN_OVERPASS_PLACES),
+            }),
+        );
+
+        await page.route("**/api/geocode**", (route) => {
+            const url = new URL(route.request().url());
+            if (url.searchParams.get("mode") === "reverse") {
+                return route.fulfill({
+                    status: 200,
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        lat: "7.3776",
+                        lon: "3.9059",
+                        display_name: "Ibadan, Oyo State, Nigeria",
+                        address: {
+                            city: "Ibadan",
+                            state: "Oyo State",
+                            "ISO3166-2-lvl4": "NG-OY",
+                        },
+                    }),
+                });
+            }
+            return route.fulfill({ status: 404, body: "{}" });
+        });
+
+        await page.goto("/");
+        expect(await page.evaluate(() => window.__dcGeoCalls)).toBe(0);
+
+        await page.getByRole("button", { name: "Use my location" }).click();
+        await expect(page.getByText("Ibadan", { exact: true })).toBeVisible();
+        expect(
+            await page.evaluate(() => localStorage.getItem("dc_auto_locate")),
+        ).toBe("1");
+
+        await page.reload();
+        await expect
+            .poll(() => page.evaluate(() => window.__dcGeoCalls))
+            .toBeGreaterThanOrEqual(1);
+        await expect(page.getByText("Ibadan", { exact: true })).toBeVisible();
+    });
+
+    for (const viewport of [
+        { width: 568, height: 320 },
+        { width: 667, height: 375 },
+    ]) {
+        test(`short landscape route fit clears action row at ${viewport.width}x${viewport.height}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize(viewport);
+            await seedStorage(page, {
+                dc_seen_welcome: "1",
+                dc_manual_location: JSON.stringify(IBADAN_MANUAL),
+            });
+
+            await page.route("**/api/places**", (route) =>
+                route.fulfill({
+                    status: 200,
+                    contentType: "application/json",
+                    body: JSON.stringify(IBADAN_OVERPASS_PLACES),
+                }),
+            );
+
+            await page.goto("/");
+            await page.locator("#distance").fill("5");
+
+            const walkBtn = page.getByRole("button", {
+                name: /Walk this route|Drive this route/,
+            });
+            await expect(walkBtn).toBeVisible();
+            await page.waitForTimeout(1200);
+
+            const geometry = await page.evaluate(() => {
+                const actionBtn = Array.from(
+                    document.querySelectorAll("button"),
+                ).find((b) =>
+                    /Walk this route|Drive this route/.test(
+                        b.textContent || "",
+                    ),
+                );
+                const actionRect =
+                    actionBtn?.parentElement?.getBoundingClientRect();
+                const mapRect = document
+                    .querySelector(".maplibregl-map")
+                    ?.getBoundingClientRect();
+                const markerRects = Array.from(
+                    document.querySelectorAll(".maplibregl-marker button"),
+                )
+                    .map((btn) => ({
+                        label: btn.getAttribute("aria-label"),
+                        rect: btn.getBoundingClientRect().toJSON(),
+                    }))
+                    .filter((m) => m.label && m.label !== "You are here");
+                return {
+                    mapHeight: mapRect?.height ?? 0,
+                    actionRect: actionRect?.toJSON() ?? null,
+                    markerRects,
+                };
+            });
+
+            expect(geometry.actionRect).not.toBeNull();
+            expect(geometry.mapHeight).toBeGreaterThanOrEqual(120);
+            expect(geometry.markerRects.length).toBeGreaterThanOrEqual(2);
+            for (const marker of geometry.markerRects) {
+                expect(
+                    marker.rect.top,
+                    `Marker "${marker.label}" overlapped action row at ${viewport.width}x${viewport.height} (map=${geometry.mapHeight}, actionBottom=${geometry.actionRect.bottom}, markerTop=${marker.rect.top})`,
+                ).toBeGreaterThanOrEqual(geometry.actionRect.bottom);
+            }
+        });
+    }
 });
