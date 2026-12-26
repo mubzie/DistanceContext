@@ -77,7 +77,7 @@ export function createRateLimiter({
         }
     }
 
-    function isLimited(req, now = Date.now()) {
+    function check(req, now = Date.now()) {
         const key = clientIp(req);
         const bucket = buckets.get(key);
         if (!bucket || now - bucket.start >= windowMs) {
@@ -91,10 +91,21 @@ export function createRateLimiter({
             }
             buckets.delete(key);
             buckets.set(key, { start: now, count: 1 });
-            return false;
+            return { limited: false, retryAfter: 0 };
         }
         bucket.count += 1;
-        return bucket.count > max;
+        if (bucket.count > max) {
+            const remainingMs = Math.max(0, windowMs - (now - bucket.start));
+            return {
+                limited: true,
+                retryAfter: Math.max(1, Math.ceil(remainingMs / 1000)),
+            };
+        }
+        return { limited: false, retryAfter: 0 };
+    }
+
+    function isLimited(req, now = Date.now()) {
+        return check(req, now).limited;
     }
 
     function reset() {
@@ -102,6 +113,7 @@ export function createRateLimiter({
     }
 
     return {
+        check,
         isLimited,
         reset,
         _sizeForTest: () => buckets.size,

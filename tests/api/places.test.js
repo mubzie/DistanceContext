@@ -5,7 +5,7 @@ import handler, {
     _resetBackoffForTest,
     _resetRateLimitForTest,
     _setBlockedUntilForTest,
-} from "./places.js";
+} from "../../api/places.js";
 
 function mockResponse() {
     const res = {
@@ -247,5 +247,68 @@ describe("api/places handler", () => {
         expect(res.statusCode).toBe(502);
         expect(res.body.code).toBe("UPSTREAM_ERROR");
         expect(res.headers["cache-control"]).toBeUndefined();
+    });
+
+    it("returns 504 TIMEOUT when reading the upstream response body exceeds timeout", async () => {
+        vi.useFakeTimers();
+        try {
+            globalThis.fetch = vi.fn().mockImplementation((_url, { signal }) =>
+                Promise.resolve({
+                    ok: true,
+                    status: 200,
+                    json: () =>
+                        new Promise((_resolve, reject) => {
+                            signal.addEventListener("abort", () => {
+                                const err = new Error("Aborted");
+                                err.name = "AbortError";
+                                reject(err);
+                            });
+                        }),
+                }),
+            );
+
+            const res = mockResponse();
+            const pending = handler(
+                { method: "GET", query: { lat: "6.84", lng: "3.64" } },
+                res,
+            );
+            await vi.advanceTimersByTimeAsync(12000);
+            await pending;
+
+            expect(res.statusCode).toBe(504);
+            expect(res.body.code).toBe("TIMEOUT");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("reports remaining window seconds in Retry-After when rate limited", async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+            globalThis.fetch = vi.fn().mockResolvedValue({
+                ok: true,
+                status: 200,
+                json: async () => ({ elements: [] }),
+            });
+
+            const req = {
+                method: "GET",
+                query: { lat: "6.84", lng: "3.64" },
+                headers: { "x-forwarded-for": "203.0.113.99" },
+            };
+
+            for (let i = 0; i < 60; i++) {
+                await handler(req, mockResponse());
+            }
+
+            vi.advanceTimersByTime(42_000);
+            const limited = mockResponse();
+            await handler(req, limited);
+            expect(limited.statusCode).toBe(429);
+            expect(limited.headers["retry-after"]).toBe("18");
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

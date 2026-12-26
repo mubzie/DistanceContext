@@ -3,7 +3,7 @@ import handler, {
     _resetBackoffForTest,
     _resetRateLimitForTest,
     _setBlockedUntilForTest,
-} from "./geocode.js";
+} from "../../api/geocode.js";
 
 function mockResponse() {
     const res = {
@@ -247,5 +247,65 @@ describe("api/geocode handler", () => {
         await handler({ method: "GET", query: { q: "Yaba" } }, res);
         expect(res.statusCode).toBe(504);
         expect(res.body.code).toBe("TIMEOUT");
+    });
+
+    it("returns 504 TIMEOUT when reading the upstream response body exceeds timeout", async () => {
+        vi.useFakeTimers();
+        try {
+            globalThis.fetch = vi.fn().mockImplementation((_url, { signal }) =>
+                Promise.resolve({
+                    ok: true,
+                    status: 200,
+                    json: () =>
+                        new Promise((_resolve, reject) => {
+                            signal.addEventListener("abort", () => {
+                                const err = new Error("Aborted");
+                                err.name = "AbortError";
+                                reject(err);
+                            });
+                        }),
+                }),
+            );
+
+            const res = mockResponse();
+            const pending = handler({ method: "GET", query: { q: "Yaba" } }, res);
+            await vi.advanceTimersByTimeAsync(8000);
+            await pending;
+
+            expect(res.statusCode).toBe(504);
+            expect(res.body.code).toBe("TIMEOUT");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("reports remaining window seconds in Retry-After when rate limited", async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+            globalThis.fetch = vi.fn().mockResolvedValue({
+                ok: true,
+                status: 200,
+                json: async () => [{ name: "Yaba", lat: "6.5", lon: "3.3" }],
+            });
+
+            const req = {
+                method: "GET",
+                query: { q: "Yaba" },
+                headers: { "x-forwarded-for": "198.51.100.99" },
+            };
+
+            for (let i = 0; i < 60; i++) {
+                await handler(req, mockResponse());
+            }
+
+            vi.advanceTimersByTime(45_000);
+            const limited = mockResponse();
+            await handler(req, limited);
+            expect(limited.statusCode).toBe(429);
+            expect(limited.headers["retry-after"]).toBe("15");
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
