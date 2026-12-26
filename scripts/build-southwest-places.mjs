@@ -182,27 +182,10 @@ async function processPlaces(ngFile, adminMap) {
         });
     }
 
-    // The app merges places by normalized name. Keep one row per name in each
-    // state so the static fallback cannot silently lose the nearest of two
-    // same-named villages.
-    const byStateName = new Map();
-    for (const place of placesMap.values()) {
-        const key = `${place.stateCode}|${place.name.toLowerCase()}`;
-        const existing = byStateName.get(key);
-        if (!existing) {
-            byStateName.set(key, place);
-            continue;
-        }
-        const existingRank = TYPE_RANK[existing.placeType] || 0;
-        const placeRank = TYPE_RANK[place.placeType] || 0;
-        if (
-            place.population > existing.population ||
-            (place.population === existing.population && placeRank > existingRank)
-        ) {
-            byStateName.set(key, place);
-        }
-    }
-    const places = Array.from(byStateName.values());
+    // Preserve distinct-coordinate settlements that share a name within a
+    // state (e.g. Ijoko near Sagamu vs Ijoko near Ota). `placesMap` already
+    // collapses duplicate rows at the same ~110 m coordinate cluster.
+    const places = Array.from(placesMap.values());
     places.sort((a, b) => {
         if (a.state !== b.state) return a.state.localeCompare(b.state);
         if (b.population !== a.population) return b.population - a.population;
