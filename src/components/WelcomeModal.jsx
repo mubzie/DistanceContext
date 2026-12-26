@@ -45,7 +45,7 @@ export function WelcomeModal({
                             <X className="size-4" aria-hidden="true" />
                         </Dialog.Close>
 
-                        <div className="grid max-h-[92dvh] overflow-y-auto overflow-x-hidden md:grid-cols-2 md:overflow-hidden">
+                        <div className="grid max-h-[92dvh] overflow-y-auto overflow-x-hidden md:grid-cols-2">
                         {/* Artwork panel — top banner on mobile, right half on desktop */}
                         <div className="relative h-48 w-full shrink-0 overflow-hidden bg-muted sm:h-56 md:order-last md:h-auto md:min-h-[470px]">
                             <img

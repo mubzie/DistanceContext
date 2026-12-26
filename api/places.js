@@ -106,14 +106,17 @@ export default async function handler(req, res) {
         });
     }
 
-    if (limiter.isLimited(req, now)) {
-        res.setHeader("Retry-After", "60");
+    const rate = limiter.check(req, now);
+    if (rate.limited) {
+        res.setHeader("Retry-After", String(rate.retryAfter));
         return sendJson(res, 429, {
             code: "RATE_LIMITED",
             error: "Too many nearby searches. Try again in a minute.",
         });
     }
 
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
     try {
         const overpassQuery = buildOverpassPlacesQuery(lat, lng, radius);
         const headers = {
@@ -122,19 +125,12 @@ export default async function handler(req, res) {
             "User-Agent": `DistanceContext/1.0${OVERPASS_CONTACT ? ` (${OVERPASS_CONTACT})` : ""}`,
         };
 
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
-        let upstream;
-        try {
-            upstream = await fetch(OVERPASS_BASE_URL, {
-                method: "POST",
-                headers,
-                body: `data=${encodeURIComponent(overpassQuery)}`,
-                signal: controller.signal,
-            });
-        } finally {
-            clearTimeout(timeout);
-        }
+        const upstream = await fetch(OVERPASS_BASE_URL, {
+            method: "POST",
+            headers,
+            body: `data=${encodeURIComponent(overpassQuery)}`,
+            signal: controller.signal,
+        });
 
         if (upstream.status === 429) {
             const retryHeader = upstream.headers?.get?.("retry-after");
@@ -157,7 +153,10 @@ export default async function handler(req, res) {
         let data;
         try {
             data = await upstream.json();
-        } catch {
+        } catch (err) {
+            if (err?.name === "AbortError" || controller.signal.aborted) {
+                throw err;
+            }
             return sendJson(res, 502, {
                 code: "INVALID_RESPONSE",
                 error: "Nearby places returned an invalid response.",
@@ -197,7 +196,7 @@ export default async function handler(req, res) {
             "public, s-maxage=86400, stale-while-revalidate=604800",
         );
     } catch (err) {
-        if (err?.name === "AbortError") {
+        if (err?.name === "AbortError" || controller.signal.aborted) {
             return sendJson(res, 504, {
                 code: "TIMEOUT",
                 error: "Nearby search took too long. Try again.",
@@ -207,5 +206,7 @@ export default async function handler(req, res) {
             code: "NETWORK_ERROR",
             error: "Nearby search is unavailable. Check your connection and try again.",
         });
+    } finally {
+        clearTimeout(timeout);
     }
 }

@@ -68,16 +68,47 @@ describe("southWestPlaces dataset", () => {
         expect(ids.size).toBe(places.length);
     });
 
-    it("has unique display names within each state", () => {
+    it("has unique name and rounded coordinate pairs within each state", () => {
         const seen = new Map();
         for (const place of places) {
-            const key = `${place.stateCode}|${place.name.toLowerCase()}`;
+            const key = `${place.stateCode}|${place.name.toLowerCase()}|${place.lat.toFixed(3)}|${place.lng.toFixed(3)}`;
             expect(
                 seen.has(key),
-                `Duplicate name in ${place.state}: ${place.name}`,
+                `Duplicate place cluster in ${place.state}: ${place.name} (${place.lat}, ${place.lng})`,
             ).toBe(false);
             seen.set(key, place.id);
         }
+    });
+
+    it("keeps distinct same-name settlements such as both Ijoko rows in Ogun", () => {
+        const ijoko = places.filter(
+            (p) => p.stateCode === "NG-OG" && p.name.toLowerCase() === "ijoko",
+        );
+        expect(ijoko.length).toBeGreaterThanOrEqual(2);
+        const sagamuIjoko = findStaticPlace(places, "Ijoko", {
+            lat: 6.8477,
+            lng: 3.6441,
+        });
+        expect(sagamuIjoko?.id).toBe("2338370");
+        const otaIjoko = findStaticPlace(places, "Ijoko", {
+            lat: 6.5244,
+            lng: 3.3792,
+        });
+        expect(otaIjoko?.id).toBe("2338371");
+    });
+
+    it("ranks major cities and towns ahead of same-name villages", () => {
+        const lagos = { lat: 6.5244, lng: 3.3792 };
+
+        expect(findStaticPlace(places, "Ibadan")?.stateCode).toBe("NG-OY");
+        expect(findStaticPlace(places, "Ibadan", lagos)?.stateCode).toBe("NG-OY");
+        expect(findStaticPlace(places, "Oyo")?.stateCode).toBe("NG-OY");
+        expect(findStaticPlace(places, "Oyo", lagos)?.stateCode).toBe("NG-OY");
+        expect(findStaticPlace(places, "Iwo")?.stateCode).toBe("NG-OS");
+        expect(findStaticPlace(places, "Iwo", lagos)?.stateCode).toBe("NG-OS");
+        expect(findStaticPlace(places, "Ejigbo", lagos)?.stateCode).toBe("NG-LA");
+        expect(findStaticPlace(places, "Sagamu")?.stateCode).toBe("NG-OG");
+        expect(findStaticPlace(places, "Shagamu")?.stateCode).toBe("NG-OG");
     });
 
     it("resolves Ogijo by its exact static name", () => {

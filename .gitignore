@@ -12,3 +12,5 @@ pnpm-debug.log*
 .vercel
 .cache/
 .env*.local
+test-results/
+playwright-report/

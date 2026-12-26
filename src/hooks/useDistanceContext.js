@@ -42,6 +42,7 @@ const speedByMode = {
 
 const LAGOS_CENTER = { lat: 6.5244, lng: 3.3792 };
 const PREFS_KEY = "dc_prefs";
+const EMPTY_PLACES = [];
 
 // Local-context guardrail: routes between places farther apart than this are
 // outside the app's purpose (and would produce absurd OSRM fetches), so they
@@ -85,6 +86,7 @@ export function useDistanceContext({ autoLocate = true } = {}) {
         [savedManualLocation],
     );
     const handleUsableGpsFix = useCallback(() => {
+        setPendingManualRegion(null);
         clearManualLocation();
     }, []);
     const {
@@ -117,6 +119,17 @@ export function useDistanceContext({ autoLocate = true } = {}) {
             ? {
                   state: savedManualLocation.state ?? null,
                   stateCode: savedManualLocation.stateCode ?? null,
+              }
+            : null,
+    );
+    const [pendingManualRegion, setPendingManualRegion] = useState(() =>
+        savedManualLocation &&
+        !savedManualLocation.state &&
+        !savedManualLocation.stateCode
+            ? {
+                  lat: savedManualLocation.lat,
+                  lng: savedManualLocation.lng,
+                  name: savedManualLocation.name,
               }
             : null,
     );
@@ -211,6 +224,7 @@ export function useDistanceContext({ autoLocate = true } = {}) {
         if (!activeLocation) {
             setLocationName("");
             setLocationRegion(null);
+            setPendingManualRegion(null);
             return;
         }
 
@@ -224,6 +238,7 @@ export function useDistanceContext({ autoLocate = true } = {}) {
         // region can linger over a new Ogun fix for the geocode timeout.
         setLocationName("");
         setLocationRegion(null);
+        setPendingManualRegion(null);
 
         const controller = new AbortController();
 
@@ -250,6 +265,36 @@ export function useDistanceContext({ autoLocate = true } = {}) {
             controller.abort();
         };
     }, [activeLocation?.lat, activeLocation?.lng, locationSource]);
+
+    // Enrich manual selections whose source list lacks state metadata (e.g.
+    // curated LAGOS_PLACES entries like "Ikeja GRA" or Overpass POIs) so
+    // regional curation stays accurate without hardcoding NG-LA for Ogun towns.
+    useEffect(() => {
+        if (locationSource !== "manual" || !pendingManualRegion) return;
+
+        const { lat, lng, name } = pendingManualRegion;
+        const controller = new AbortController();
+
+        reverseGeocode(lat, lng, { signal: controller.signal })
+            .then((result) => {
+                if (controller.signal.aborted) return;
+                const state = result.state ?? null;
+                const stateCode = result.stateCode ?? null;
+                if (state || stateCode) {
+                    setLocationRegion({ state, stateCode });
+                    saveManualLocation({ lat, lng, name, state, stateCode });
+                }
+                setPendingManualRegion(null);
+            })
+            .catch(() => {
+                if (controller.signal.aborted) return;
+                setPendingManualRegion(null);
+            });
+
+        return () => {
+            controller.abort();
+        };
+    }, [locationSource, pendingManualRegion]);
 
     useEffect(() => {
         setSelectedAnchor(null);
@@ -286,6 +331,14 @@ export function useDistanceContext({ autoLocate = true } = {}) {
         setLocationSearchError(null);
     }, []);
 
+    const cancelLocationSearch = useCallback(() => {
+        locationSearchIdRef.current += 1;
+        locationSearchAbortRef.current?.abort();
+        locationSearchAbortRef.current = null;
+        setLocationSearchLoading(false);
+        setLocationSearchError(null);
+    }, []);
+
     const handleLocationSearch = useCallback(
         async (query) => {
             const trimmed = query.trim();
@@ -299,20 +352,28 @@ export function useDistanceContext({ autoLocate = true } = {}) {
             setLocationSearchLoading(true);
             setLocationSearchError(null);
             try {
-                const applyLocal = (place) => {
+                const applyLocal = (place, { enrichRegion = false } = {}) => {
                     if (requestId !== locationSearchIdRef.current) return false;
+                    const state = place.state ?? null;
+                    const stateCode = place.stateCode ?? null;
                     setManualLocation(place.lat, place.lng);
                     setLocationName(place.name);
-                    setLocationRegion({
-                        state: place.state ?? null,
-                        stateCode: place.stateCode ?? null,
-                    });
+                    setLocationRegion({ state, stateCode });
+                    setPendingManualRegion(
+                        enrichRegion && !state && !stateCode
+                            ? {
+                                  lat: place.lat,
+                                  lng: place.lng,
+                                  name: place.name,
+                              }
+                            : null,
+                    );
                     saveManualLocation({
                         lat: place.lat,
                         lng: place.lng,
                         name: place.name,
-                        state: place.state ?? null,
-                        stateCode: place.stateCode ?? null,
+                        state,
+                        stateCode,
                     });
                     return true;
                 };
@@ -327,7 +388,9 @@ export function useDistanceContext({ autoLocate = true } = {}) {
                 if (staticMatch) return applyLocal(staticMatch);
 
                 const localMatch = bestLocalMatch(trimmed, [nearbyPlaces]);
-                if (localMatch) return applyLocal(localMatch.place);
+                if (localMatch) {
+                    return applyLocal(localMatch.place, { enrichRegion: true });
+                }
 
                 const searchAnchor = geoLocation ?? activeLocation;
                 try {
@@ -414,7 +477,7 @@ export function useDistanceContext({ autoLocate = true } = {}) {
     // Nominatim (biased toward the active location) so the boxes accept any
     // city or area. The curated index is only consulted when the user is in
     // its region (the Lagos fallback is active).
-    const curatedPlaces = useLagosCurated ? LAGOS_PLACES : [];
+    const curatedPlaces = useLagosCurated ? LAGOS_PLACES : EMPTY_PLACES;
     const anchorEndpoints = useMemo(
         () => anchors.flatMap((anchor) => [anchor.a, anchor.b]),
         [anchors],
@@ -777,6 +840,7 @@ export function useDistanceContext({ autoLocate = true } = {}) {
         locationSearchLoading,
         locationSearchError,
         clearLocationSearchError,
+        cancelLocationSearch,
         handleLocationSearch,
 
         routeSuggestions,

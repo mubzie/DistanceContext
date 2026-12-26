@@ -26,7 +26,7 @@ function ComboboxContent({
     children,
     side = "bottom",
     sideOffset = 4,
-    collisionAvoidance = { side: "none", align: "shift" },
+    collisionAvoidance = { side: "flip", align: "shift" },
     ...props
 }) {
     return (

@@ -7,6 +7,18 @@ const MAX_CACHE_ENTRIES = 5;
 const TOP_PLACES = 30;
 const MIN_USABLE_PLACES = 2;
 const TOTAL_SEARCH_TIMEOUT_MS = 15000;
+const EMPTY_PLACES = [];
+
+export function coordKey(lat, lng) {
+    return `${Number(lat).toFixed(4)},${Number(lng).toFixed(4)}`;
+}
+
+export function resolveActivePlaces(placesState, activeKey) {
+    if (!activeKey || !placesState || placesState.key !== activeKey) {
+        return EMPTY_PLACES;
+    }
+    return placesState.items;
+}
 
 // Context search is adaptive: start tight around the user (10 km),
 // widen to 25 km only if fewer than 2 places are found.
@@ -244,20 +256,25 @@ function writeCache(lat, lng, data) {
 }
 
 export function useNearbyPlaces(location) {
-    const [places, setPlaces] = useState([]);
+    const [placesState, setPlacesState] = useState({
+        key: null,
+        items: EMPTY_PLACES,
+    });
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
     const [retryCount, setRetryCount] = useState(0);
     const abortRef = useRef(null);
 
+    const activeKey = location ? coordKey(location.lat, location.lng) : null;
+
     useEffect(() => {
         // No confirmed location yet (GPS pending/denied, no manual choice):
         // no nearby search, no context, no errors — the UI shows its own
         // location-required state.
-        if (!location) {
+        if (!location || !activeKey) {
             abortRef.current?.abort();
             abortRef.current = null;
-            setPlaces([]);
+            setPlacesState({ key: null, items: EMPTY_PLACES });
             setLoading(false);
             setError(null);
             return;
@@ -272,7 +289,7 @@ export function useNearbyPlaces(location) {
 
         const cached = loadCache(lat, lng);
         if (cached) {
-            setPlaces(cached);
+            setPlacesState({ key: activeKey, items: cached });
             setLoading(false);
             setError(null);
             return;
@@ -286,6 +303,7 @@ export function useNearbyPlaces(location) {
             controller.abort();
         }, TOTAL_SEARCH_TIMEOUT_MS);
 
+        setPlacesState({ key: activeKey, items: EMPTY_PLACES });
         setLoading(true);
         setError(null);
 
@@ -303,12 +321,12 @@ export function useNearbyPlaces(location) {
             const unique = normalizeElements(collected, lat, lng);
             if (unique.length >= MIN_USABLE_PLACES) {
                 const top = unique.slice(0, TOP_PLACES);
-                setPlaces(top);
+                setPlacesState({ key: activeKey, items: top });
                 if (top.length > 0) writeCache(lat, lng, top);
                 setError(null);
                 setLoading(false);
             } else {
-                setPlaces([]);
+                setPlacesState({ key: activeKey, items: EMPTY_PLACES });
                 setLoading(false);
                 setError(
                     "No nearby places found.",
@@ -317,7 +335,7 @@ export function useNearbyPlaces(location) {
         })().catch((err) => {
             if (abortRef.current !== controller) return;
             if (err.name === "AbortError" && !timedOut) return;
-            setPlaces([]);
+            setPlacesState({ key: activeKey, items: EMPTY_PLACES });
             setError(
                 timedOut
                     ? "Nearby search timed out."
@@ -341,7 +359,9 @@ export function useNearbyPlaces(location) {
             }
             controller.abort();
         };
-    }, [location?.lat, location?.lng, retryCount]);
+    }, [location?.lat, location?.lng, activeKey, retryCount]);
+
+    const places = resolveActivePlaces(placesState, activeKey);
 
     return { places, loading, error, retry: () => setRetryCount((c) => c + 1) };
 }

@@ -205,6 +205,7 @@ export function RouteMap({
     const animRef = useRef(null);
     const startTimeRef = useRef(null);
     const mapRef = useRef(null);
+    const actionRowRef = useRef(null);
     const startingCleanupRef = useRef(null);
 
     useEffect(() => {
@@ -711,6 +712,7 @@ export function RouteMap({
                                 route={route}
                                 actualRouteCoords={actualRouteCoords}
                                 nonce={refitNonce}
+                                actionRowRef={actionRowRef}
                             />
                         )}
                         {camera === "landmark" && landmarkCoords.length === 2 && (
@@ -1027,6 +1029,7 @@ export function RouteMap({
                         </div>
                     )}
                     <div
+                        ref={actionRowRef}
                         className={`absolute left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 sm:gap-2 ${
                             !ringLocation && !route ? "top-16" : "top-3"
                         }`}
@@ -1120,13 +1123,22 @@ export function RouteMap({
     );
 }
 
-function getRouteFitPadding(container) {
-    const height = container?.clientHeight || 0;
-    const isDesktop =
-        typeof window !== "undefined" &&
-        window.matchMedia?.("(min-width: 768px)").matches;
+const MOBILE_ACTION_ROW_FALLBACK_BOTTOM = 52; // top-3 (12px) + h-10 (40px)
+const MOBILE_MARKER_RADIUS_PX = 8; // h-4 w-4 marker
+const MOBILE_MARKER_CLEARANCE = MOBILE_MARKER_RADIUS_PX + 4;
+const MIN_FIT_BAND_PX = 40;
 
-    if (isDesktop) {
+export function getRouteFitPadding(
+    container,
+    { actionBottom = 0, isDesktop } = {},
+) {
+    const height = container?.clientHeight || 0;
+    const desktop =
+        isDesktop ??
+        (typeof window !== "undefined" &&
+            window.matchMedia?.("(min-width: 768px)").matches);
+
+    if (desktop) {
         return {
             top: 64,
             // Leave room for the bottom-left floating MapOverlay card and
@@ -1137,18 +1149,39 @@ function getRouteFitPadding(container) {
         };
     }
 
+    const rowBottom =
+        actionBottom > 0 ? actionBottom : MOBILE_ACTION_ROW_FALLBACK_BOTTOM;
+    const minClearTop = Math.ceil(rowBottom + MOBILE_MARKER_RADIUS_PX);
+    const desiredTop = Math.ceil(rowBottom + MOBILE_MARKER_CLEARANCE);
+    const desiredBottom = height
+        ? Math.min(52, Math.round(height * 0.19))
+        : 48;
+    const maxTop = height
+        ? Math.max(minClearTop, height - desiredBottom - MIN_FIT_BAND_PX)
+        : desiredTop;
+
     return {
-        // Clear the top-left overlay action button (h-10 + top-3 = 52px) plus
-        // marker radius, capped so very short mobile maps stay navigable.
-        top: height ? Math.min(72, Math.round(height * 0.26)) : 68,
+        // Clear the measured top-left action row (handles wrapping at narrow
+        // widths) plus marker radius, without exceeding container height.
+        top: height
+            ? Math.min(
+                  height - desiredBottom - 1,
+                  Math.min(desiredTop, maxTop),
+              )
+            : desiredTop,
         // Clear marker radius + bottom-right attribution pill.
-        bottom: height ? Math.min(52, Math.round(height * 0.19)) : 48,
+        bottom: desiredBottom,
         left: 44,
         right: 52,
     };
 }
 
-function FitRouteBounds({ route, actualRouteCoords, nonce = 0 }) {
+function FitRouteBounds({
+    route,
+    actualRouteCoords,
+    nonce = 0,
+    actionRowRef,
+}) {
     const { map, isLoaded } = useMap();
 
     const fitKey =
@@ -1162,11 +1195,19 @@ function FitRouteBounds({ route, actualRouteCoords, nonce = 0 }) {
         const container = map.getContainer();
         if (!container) return;
 
+        const readActionBottom = () => {
+            const el = actionRowRef?.current;
+            if (!el || !el.offsetHeight) return 0;
+            return el.offsetTop + el.offsetHeight;
+        };
+
         const applyFit = (instant = false) => {
             if (!container.clientHeight) return;
             map.resize();
 
-            const padding = getRouteFitPadding(container);
+            const padding = getRouteFitPadding(container, {
+                actionBottom: readActionBottom(),
+            });
             const reduceMotion = instant || prefersReducedMotion();
 
             if (actualRouteCoords?.length > 1) {
@@ -1210,30 +1251,37 @@ function FitRouteBounds({ route, actualRouteCoords, nonce = 0 }) {
         // under the map on mobile) settle before resize + fitBounds measure.
         const rafId = requestAnimationFrame(() => applyFit(false));
 
-        // Re-fit when the map container meaningfully resizes (e.g. window
-        // resize across the md breakpoint or orientation change) so pins
+        // Re-fit when the map container or overlay action row resizes (e.g.
+        // wrapping buttons on narrow viewports or orientation change) so pins
         // stay clear of overlays and viewport edges mid-route.
         let lastWidth = container.clientWidth;
         let lastHeight = container.clientHeight;
+        let lastActionBottom = readActionBottom();
         let resizeTimer = null;
         const observer =
             typeof ResizeObserver !== "undefined"
                 ? new ResizeObserver(() => {
                       const nextWidth = container.clientWidth;
                       const nextHeight = container.clientHeight;
+                      const nextActionBottom = readActionBottom();
                       if (
                           Math.abs(nextWidth - lastWidth) <= 4 &&
-                          Math.abs(nextHeight - lastHeight) <= 4
+                          Math.abs(nextHeight - lastHeight) <= 4 &&
+                          Math.abs(nextActionBottom - lastActionBottom) <= 4
                       ) {
                           return;
                       }
                       lastWidth = nextWidth;
                       lastHeight = nextHeight;
+                      lastActionBottom = nextActionBottom;
                       if (resizeTimer) clearTimeout(resizeTimer);
                       resizeTimer = setTimeout(() => applyFit(true), 120);
                   })
                 : null;
         observer?.observe(container);
+        if (actionRowRef?.current) {
+            observer?.observe(actionRowRef.current);
+        }
 
         return () => {
             cancelAnimationFrame(rafId);
@@ -1242,7 +1290,7 @@ function FitRouteBounds({ route, actualRouteCoords, nonce = 0 }) {
         };
         // nonce lets a cancelled trip lead-in restore the route framing
         // without remounting this component.
-    }, [map, isLoaded, fitKey, nonce]);
+    }, [map, isLoaded, fitKey, nonce, actionRowRef]);
 
     return null;
 }

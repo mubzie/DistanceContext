@@ -65,7 +65,7 @@ export default defineConfig({
   // tests are actually wanted.
   test: {
     environment: "node",
-    include: ["src/**/*.test.js", "api/**/*.test.js"],
+    include: ["src/**/*.test.js", "tests/api/**/*.test.js"],
     restoreMocks: true,
   },
 });
