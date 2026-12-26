@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Pencil, Pin, X } from "lucide-react";
 import { formatDistance } from "../utils/format";
 import { Card, CardContent } from "./ui/card";
@@ -38,10 +38,22 @@ export function AnchorPanel({
     const [editingId, setEditingId] = useState(null);
     const [draft, setDraft] = useState("");
     const [notice, setNotice] = useState(null);
+    const renameButtonRefs = useRef(new Map());
+    const restoreFocusIdRef = useRef(null);
 
     const activeEditingId = anchors.some((anchor) => anchor.id === editingId)
         ? editingId
         : null;
+
+    useEffect(() => {
+        if (!activeEditingId && restoreFocusIdRef.current) {
+            const target = renameButtonRefs.current.get(
+                restoreFocusIdRef.current,
+            );
+            restoreFocusIdRef.current = null;
+            target?.focus();
+        }
+    }, [activeEditingId]);
 
     const handlePin = () => {
         const result = pinCurrentRoute?.();
@@ -57,6 +69,7 @@ export function AnchorPanel({
     };
 
     const cancelRename = () => {
+        restoreFocusIdRef.current = activeEditingId;
         setEditingId(null);
     };
 
@@ -64,6 +77,7 @@ export function AnchorPanel({
         event.preventDefault();
         if (!activeEditingId) return;
         renameAnchor?.(activeEditingId, draft);
+        restoreFocusIdRef.current = activeEditingId;
         setEditingId(null);
     };
 
@@ -184,6 +198,18 @@ export function AnchorPanel({
                                             Use
                                         </button>
                                         <button
+                                            ref={(el) => {
+                                                if (el) {
+                                                    renameButtonRefs.current.set(
+                                                        anchor.id,
+                                                        el,
+                                                    );
+                                                } else {
+                                                    renameButtonRefs.current.delete(
+                                                        anchor.id,
+                                                    );
+                                                }
+                                            }}
                                             type="button"
                                             onClick={() => startRename(anchor)}
                                             className={iconActionClasses}

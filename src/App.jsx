@@ -8,18 +8,19 @@ import { Card, CardContent } from "./components/ui/card";
 import { useDistanceContext } from "./hooks/useDistanceContext";
 
 const WELCOME_SEEN_KEY = "dc_seen_welcome";
+const AUTO_LOCATE_KEY = "dc_auto_locate";
 
-function readWelcomeSeen() {
+function readStorageFlag(key) {
     try {
-        return localStorage.getItem(WELCOME_SEEN_KEY) === "1";
+        return localStorage.getItem(key) === "1";
     } catch {
         return false;
     }
 }
 
-function writeWelcomeSeen() {
+function writeStorageFlag(key) {
     try {
-        localStorage.setItem(WELCOME_SEEN_KEY, "1");
+        localStorage.setItem(key, "1");
     } catch {
         // Ignore storage failures so the modal still dismisses for the session.
     }
@@ -32,24 +33,31 @@ const RouteMap = lazy(() =>
 export default function App() {
     // Capture once on mount so closing the welcome modal never unexpectedly
     // triggers auto-geolocation when the user picked "Set manually" or "Skip".
-    const [initialWelcomeSeen] = useState(readWelcomeSeen);
+    // Auto-geolocation only starts on later visits after explicit opt-in.
+    const [initialWelcomeSeen] = useState(() =>
+        readStorageFlag(WELCOME_SEEN_KEY),
+    );
+    const [initialAutoLocate] = useState(() =>
+        readStorageFlag(AUTO_LOCATE_KEY),
+    );
     const [welcomeOpen, setWelcomeOpen] = useState(!initialWelcomeSeen);
     const [openLocationSearchNonce, setOpenLocationSearchNonce] = useState(0);
-    const context = useDistanceContext({ autoLocate: initialWelcomeSeen });
+    const context = useDistanceContext({ autoLocate: initialAutoLocate });
 
     const dismissWelcome = () => {
-        writeWelcomeSeen();
+        writeStorageFlag(WELCOME_SEEN_KEY);
         setWelcomeOpen(false);
     };
 
     const handleWelcomeOpenChange = (nextOpen) => {
         if (!nextOpen) {
-            writeWelcomeSeen();
+            writeStorageFlag(WELCOME_SEEN_KEY);
         }
         setWelcomeOpen(nextOpen);
     };
 
     const handleWelcomeUseLocation = () => {
+        writeStorageFlag(AUTO_LOCATE_KEY);
         dismissWelcome();
         context.requestLocation();
     };
