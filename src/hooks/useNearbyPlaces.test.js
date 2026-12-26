@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-import { collectStagedPlaces, normalizeElements } from "./useNearbyPlaces.js";
+import {
+    collectStagedPlaces,
+    coordKey,
+    normalizeElements,
+    resolveActivePlaces,
+} from "./useNearbyPlaces.js";
 
 describe("useNearbyPlaces normalizeElements", () => {
     const originLat = 6.84;
@@ -182,5 +187,18 @@ describe("useNearbyPlaces collectStagedPlaces", () => {
             abortErr,
         );
         expect(fetcherAbort).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("useNearbyPlaces resolveActivePlaces", () => {
+    it("hides previous coordinates' live places until the new coordinate resolves", () => {
+        const lagosKey = coordKey(6.5244, 3.3792);
+        const ibadanKey = coordKey(7.3776, 3.9059);
+        const lagosPlaces = [{ name: "Yaba", lat: 6.5115, lng: 3.37 }];
+        const state = { key: lagosKey, items: lagosPlaces };
+
+        expect(resolveActivePlaces(state, lagosKey)).toBe(lagosPlaces);
+        expect(resolveActivePlaces(state, ibadanKey)).toEqual([]);
+        expect(resolveActivePlaces(state, null)).toEqual([]);
     });
 });

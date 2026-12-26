@@ -106,6 +106,7 @@ export function DistanceInput({
     locationSearchLoading,
     locationSearchError,
     clearLocationSearchError,
+    cancelLocationSearch,
     handleLocationSearch,
     openLocationSearchNonce = 0,
 }) {
@@ -124,6 +125,7 @@ export function DistanceInput({
     }, [openLocationSearchNonce, clearLocationSearchError]);
 
     const closeLocationSearch = () => {
+        cancelLocationSearch?.();
         setShowLocationSearch(false);
         setLocationInput("");
         clearLocationSearchError?.();
@@ -355,8 +357,7 @@ export function DistanceInput({
                             type="button"
                             onClick={() => {
                                 setMode("route");
-                                setShowLocationSearch(false);
-                                setLocationInput("");
+                                closeLocationSearch();
                             }}
                             className={textActionClasses}
                         >
